@@ -106,6 +106,18 @@ class MainWindowMaxButtonTest(unittest.TestCase):
             w.showNormal()
         pump()
 
+    def test_window_buttons_fill_the_capsule_like_the_brand_capsule_beside_them(self) -> None:
+        """Sağ üst kapsülün düğmeleri soldaki marka kapsülünün yanında küçük kalmasın: 36 px'lik kapsülde 34x28, simge
+        16 px, dikeyde ortada. Ayrıntılar panelinin kapatma düğmesi bu büyütmeden etkilenmez (30x30)."""
+        w = self.win
+        self.assertEqual(w.nav_bar.height(), w.brand_bar.height(), "iki kapsül aynı boy")
+        for btn in (w.btn_settings, w.btn_min, w.btn_max, w.btn_close):
+            self.assertEqual((btn.width(), btn.height()), (34, 28))
+            self.assertEqual(btn.iconSize().width(), 16)
+            self.assertEqual(btn.y(), (w.nav_bar.height() - btn.height()) // 2, "dikeyde ortada")
+        w.details.btn_close.ensurePolished()  # stil sayfası (min-width) gizli panelde de uygulanmış olsun
+        self.assertEqual((w.details.btn_close.minimumWidth(), w.details.btn_close.maximumWidth()), (30, 30))
+
     def _assert_glyph(self, maximized: bool) -> None:
         from app.ui.icons import maximize_icon, restore_icon
 

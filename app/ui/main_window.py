@@ -1021,8 +1021,9 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
     def _sys_button(self) -> QPushButton:
         btn = QPushButton()
         btn.setProperty("role", "sys")
-        btn.setFixedSize(30, 26)
-        btn.setIconSize(QSize(14, 14))
+        # 36 px'lik kapsülde üstte/altta 4 px pay; marka kapsülünün yazısının yanında küçük kalmasın (30x26 / 14 px idi).
+        btn.setFixedSize(34, 28)
+        btn.setIconSize(QSize(16, 16))
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
         btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         return btn

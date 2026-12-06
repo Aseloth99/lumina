@@ -465,8 +465,13 @@ def build_stylesheet(theme: str, accent: str | None = None) -> str:
             border: none;
             border-radius: 6px;
             padding: 0px;
-            min-width: 30px;  /* = setFixedSize genişliği: kapsül daralınca düğmeler (↑ dahil) 28-29 px'e ezilmesin */
+            min-width: 30px;
             min-height: 24px;
+        }}
+        QFrame#navBar QPushButton[role="sys"] {{
+            border-radius: 7px;
+            min-width: 34px;  /* = _sys_button'ın setFixedSize genişliği: kapsül daralınca düğmeler (↑ dahil) ezilmesin */
+            min-height: 28px;
         }}
         QPushButton[role="sys"]:hover {{
             background: {sys_hover};
@@ -478,7 +483,7 @@ def build_stylesheet(theme: str, accent: str | None = None) -> str:
             background-color: {active_hover_bg};
         }}
         QPushButton#closeBtn {{
-            font-size: 11px;
+            font-size: 12px;
             font-weight: 700;
         }}
         QPushButton#closeBtn:hover, QPushButton#detailsClose:hover {{
