@@ -2066,15 +2066,27 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         - gezinme penceresi (bkz. _open_nav_grace): gezinerek gelinen video kendiliğinden oynamaya başladıysa
           ilk NAV_GRACE_MS boyunca oklar gezinir; klasörün ucunda bir şey yapmaz (basılı tutulan tuş son
           videoyu sona sarmasın);
-        - Live Photo: birkaç saniyelik klipte ±5 sn sarmanın anlamı yok (kare kare: , / .);
+        - Live Photo ve iki sarma adımından (10 sn) kısa video: birkaç saniyelik klipte ±5 sn sarmak hep başa
+          ya da sona atar, oklar hiçbir şey yapmıyor gibi görünür (kare kare: , / .);
         - sonuna kadar oynamış video (döngü kapalı): izleme bitti, iki ok da dosya değiştirir. Sona doğru
           sarmak için Shift+← / → ya da zaman çubuğu (basınca video duraklatılmış olur, oklar yine sarar).
         A / D ve PageUp / PageDown her zaman gezinir; Shift+← / → her zaman sarar.
         """
-        if self._video_can_seek() and not (self._nav_grace or self._is_live_photo()):
+        if self._video_can_seek() and not (
+            self._nav_grace or self._is_live_photo() or self._is_short_clip(step_ms)
+        ):
             self._skip_video(direction * step_ms)
             return
         self._step_file(direction)
+
+    def _is_short_clip(self, step_ms: int) -> bool:
+        """Süresi bilinen ve iki sarma adımından kısa video (ör. 2 sn'lik klip). Süre henüz bilinmiyorsa
+        (açılırken 0) kısa sayılmaz."""
+        try:
+            duration = int(self.player.duration() or 0)
+        except (TypeError, ValueError):
+            return False
+        return 0 < duration < 2 * step_ms
 
     def _step_file(self, direction: int) -> None:
         if direction < 0:

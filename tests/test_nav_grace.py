@@ -102,6 +102,31 @@ class ArrowsKeepBrowsingTest(_GraceCase):
         self.assertEqual(self._current(), self.v1)
         self.assertEqual(self.skips, [5000])
 
+    def test_a_short_clip_keeps_navigating_after_the_window(self) -> None:
+        """2 sn'lik klipte ±5 sn sarmak hep başa atar: ← "önceki dosyaya gitmiyor" gibi görünüyordu (−50 sn)."""
+        w = self.win
+        self._browse_to_first_video()
+        w._nav_grace_timer.timeout.emit()
+        self.assertTrue(w._video_can_seek())
+        for duration, moves in ((2000, True), (9999, True), (10000, False), (60000, False), (0, False)):
+            with self.subTest(duration=duration):
+                self.skips.clear()
+                w.current_idx = 1
+                w.display_current()
+                w._nav_grace_timer.timeout.emit()
+                w._playing = True
+                with mock.patch.object(w.player, "duration", return_value=duration):
+                    w._nav_or_seek(-1, 5000)
+                if moves:
+                    self.assertEqual(self._current(), self.photo)
+                    self.assertEqual(self.skips, [])
+                else:
+                    self.assertEqual(self._current(), self.v1, "uzun ya da süresi bilinmeyen video sarar")
+                    self.assertEqual(self.skips, [-5000])
+        with mock.patch.object(w.player, "duration", return_value=2000):
+            w._skip_video(-15000)
+        self.assertEqual(self.skips[-1], -15000, "Shift+← kısa klipte de sarar")
+
     def test_the_three_seconds_count_from_when_playback_starts(self) -> None:
         w = self.win
         self._browse_to_first_video(started=False)

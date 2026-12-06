@@ -170,7 +170,7 @@ py -3.12 -m app [file-or-folder]
 
 | Action | Keys |
 |---|---|
-| Previous / next file | `Left` / `Right`, `A` / `D`, `PgUp` / `PgDn` (while a video plays, the arrows seek 5 s; when you arrive at a video that starts by itself, the arrows keep changing files for its first 3 seconds, and once a video has ended (loop off) they change files again; `A` / `D` and `PgUp` / `PgDn` always change files) |
+| Previous / next file | `Left` / `Right`, `A` / `D`, `PgUp` / `PgDn` (while a video plays, the arrows seek 5 s; when you arrive at a video that starts by itself, the arrows keep changing files for its first 3 seconds, and once a video has ended (loop off) they change files again; in videos shorter than 10 seconds they always change files; `A` / `D` and `PgUp` / `PgDn` always change files) |
 | Seek 15 s | `Shift+Left` / `Shift+Right` (always seeks, also in the first 3 seconds and after the end) |
 | Gallery on / off | `G` (`Esc` also leaves); in the gallery `Enter` opens the selected file and `+` / `-` or `Ctrl` + wheel change the tile size |
 | First / last file | `Home` / `End` |

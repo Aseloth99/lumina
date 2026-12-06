@@ -318,7 +318,8 @@ LOCALES = {
         "settings_lang_desc": "Uygulama dilini değiştirin.",
         "settings_theme_desc": "Arayüz temasını belirleyin.",
         "settings_autoplay_desc": (
-            "Oklarla gezinirken gelen videoda ilk 3 saniye ve video bitince ← / → dosya değiştirir, arada sarar. "
+            "Oklarla gezinirken gelen videoda ilk 3 saniye, video bitince ve 10 saniyeden kısa videolarda ← / → dosya "
+            "değiştirir, arada sarar. "
             "Shift+← / → her zaman sarar, A / D her zaman geçer."
         ),
         "settings_default_apps_desc": "Lumina'yı varsayılan fotoğraf ve video görüntüleyici yapın.",
@@ -670,8 +671,8 @@ LOCALES = {
         "settings_lang_desc": "Change application language.",
         "settings_theme_desc": "Choose interface theme.",
         "settings_autoplay_desc": (
-            "While browsing with the arrows, ← / → change files in the first 3 seconds of a video and after it ends, "
-            "and seek in between. Shift+← / → always seek; A / D always move."
+            "While browsing with the arrows, ← / → change files in the first 3 seconds of a video, after it ends and "
+            "in videos shorter than 10 seconds, and seek in between. Shift+← / → always seek; A / D always move."
         ),
         "settings_default_apps_desc": "Make Lumina your default photo and video viewer.",
         "settings_shell_desc": "Add Lumina to the 'Open With' list: it appears under Open With when you right-click an image or video.",

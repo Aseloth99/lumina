@@ -167,7 +167,7 @@ py -3.12 -m app [dosya-ya-da-klasör]
 
 | İşlem | Tuşlar |
 |---|---|
-| Önceki / sonraki dosya | `Sol` / `Sağ`, `A` / `D`, `PgUp` / `PgDn` (video oynarken oklar 5 sn atlar; oklarla gezinirken kendiliğinden oynayan videoda ilk 3 saniye oklar dosya değiştirmeyi sürdürür, video bitince (döngü kapalı) yine dosya değiştirir; `A` / `D` ve `PgUp` / `PgDn` her zaman dosya değiştirir) |
+| Önceki / sonraki dosya | `Sol` / `Sağ`, `A` / `D`, `PgUp` / `PgDn` (video oynarken oklar 5 sn atlar; oklarla gezinirken kendiliğinden oynayan videoda ilk 3 saniye oklar dosya değiştirmeyi sürdürür, video bitince (döngü kapalı) yine dosya değiştirir; 10 saniyeden kısa videolarda oklar her zaman dosya değiştirir; `A` / `D` ve `PgUp` / `PgDn` her zaman dosya değiştirir) |
 | 15 sn atla | `Shift+Sol` / `Shift+Sağ` (ilk 3 saniyede ve video bittikten sonra da her zaman sarar) |
 | Galeriyi aç / kapat | `G` (`Esc` de çıkarır); galeride `Enter` seçili dosyayı açar, `+` / `-` ya da `Ctrl` + tekerlek karo boyutunu değiştirir |
 | İlk / son dosya | `Home` / `End` |
