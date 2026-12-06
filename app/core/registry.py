@@ -1,7 +1,9 @@
 """Windows 'Birlikte aç' listesi ve dosya ilişkileri — HKCU, yönetici gerekmez.
 
 İlkeler (kullanıcının sistemine saygı):
-* Kayıt yalnızca kullanıcı isteğiyle (Ayarlar) yapılır; uygulama kendiliğinden hiçbir şey sormaz.
+* Lumina varsayılan olarak "Birlikte aç" listesinde yer alır: kullanıcı menüden / Ayarlar'dan kaldırmadıysa açılışta
+  bir kez eklenir (`ensure_open_with_default`). Kaldıran kullanıcıda bu seçim saklanır ve bir daha eklenmez. Uygulama
+  hiçbir şey sormaz.
 * Uzantının mevcut varsayılan ProgID'si ezilmeden önce yedeklenir; kaldırınca geri yüklenir.
 * Açılışta yalnızca kayıtlı komut bayatsa (exe taşındı/güncellendi) yeniden yazılır; aksi halde
   hiçbir kayıt yazılmaz ve Explorer yenilenmez (`refresh_if_stale`).
@@ -201,6 +203,19 @@ def refresh_if_stale() -> bool:
         if changed:
             notify_shell()
         return changed
+    install_context_menu()
+    return True
+
+
+#: Ayar anahtarı: kullanıcının "Birlikte aç" seçimi ("on" / "off"); yoksa henüz seçmedi (varsayılan: listede).
+OPEN_WITH_CHOICE = "open_with_choice"
+
+
+def ensure_open_with_default(choice: object) -> bool:
+    """Varsayılan açık: kullanıcı listeden kaldırmadıysa (`choice` != "off") ve kayıtlı değilse "Birlikte aç" listesine
+    ekle (menüdeki "'Birlikte Aç' Listesine Ekle" ile aynı iş). Eklendiyse True."""
+    if sys.platform != "win32" or str(choice or "").lower() == "off" or is_installed():
+        return False
     install_context_menu()
     return True
 

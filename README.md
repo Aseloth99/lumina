@@ -118,8 +118,9 @@ matches a photo so that the pair shares a name. It only renames videos and never
   Settings, Theme, Language, Open File, Exit). Closing the window (X or `Alt+F4`) or `Ctrl+Q` quits the app, the icon goes with it,
   and nothing keeps running in the background; there is no tray setting. When several Lumina processes run, only one shows the
   icon and another takes over if it exits.
-- **System integration (Windows only)**: Settings > General > System Integration adds Lumina to the "Open with" list
-  (current user only, no administrator rights, no extra context-menu row) and opens the Windows Default Apps page.
+- **System integration (Windows only)**: on its first start Lumina adds itself to the "Open with" list (current user
+  only, no administrator rights, no extra context-menu row). Settings > General > System Integration removes it again (and
+  it stays removed) or adds it back, and opens the Windows Default Apps page.
 
 ## Installation
 
@@ -162,7 +163,7 @@ py -3.12 -m app [file-or-folder]
 ## Usage
 
 - Open a file with `Ctrl+O`, a folder with `Ctrl+Shift+O`, drag a file onto the window, pass a path on the command line, or use
-  "Open with" after enabling the system integration.
+  "Open with".
 - The "LIVE" button appears only for photos that have a matching video. `Space` plays and pauses.
 - Command-line flags used internally by the updater: `--show-window`, `--minimized`, `--wait-pid <pid>`, `--updated <old-version>`.
 

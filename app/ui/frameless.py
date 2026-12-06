@@ -69,6 +69,8 @@ ROUND_RADIUS = 12.0
 _FIT_TOLERANCE = 2
 # Büyütülmüş çerçevesiz pencere Windows'ta çalışma alanından çerçeve kalınlığı kadar taşar; bu pay normaldir.
 _MAX_TOLERANCE = 24
+# Normale dönüşten bu kadar sonra pencere hâlâ ekranı kaplıyor mu diye bakılır (geometri durum olayından sonra oturur).
+RESTORE_CHECK_MS = 60
 
 
 def roughly_fits(geom: QRect, target: QRect, tol: int) -> bool:
@@ -161,6 +163,55 @@ class FramelessWindow(QMainWindow):
         normal = not (self.isFullScreen() or self.isMaximized())
         if self._refit_deferred or (self._restore_check and normal):
             self._screen_refit_timer.start()
+        big_before = Qt.WindowState.WindowMaximized | Qt.WindowState.WindowFullScreen
+        if normal and event.oldState() & big_before:
+            # Büyütülmüşten / tam ekrandan geri dönüş (simge durumundan dönüş değil). Geometri durum olayından sonra
+            # oturur: bir an sonra bak.
+            QTimer.singleShot(RESTORE_CHECK_MS, self._shrink_screen_sized_normal)
+
+    # -- "ekranı kaplıyor ama büyütülmüş değil"
+    def fills_work_area(self) -> bool:
+        """Normal durumda (büyütülmüş / tam ekran / simge durumunda değil) ama bulunduğu ekranın çalışma alanını kaplıyor.
+
+        Böyle bir pencere ekranı kaplamış görünür, Qt ise onu normal sayar: büyüt düğmesi "Ekranı Kapla" der, köşeler
+        yuvarlak kalır. Kapanışta bu boyut kaydedilir ve her açılışta geri gelir. Tam ekrandan / büyütülmüşten dönüşte
+        Windows'un sakladığı normal boyut büyütülmüş boyut olunca ya da kenarlar elle ekrana çekilince olur.
+        """
+        if self.isMaximized() or self.isFullScreen() or self.isMinimized():
+            return False
+        screen = self._fit_screen()
+        return screen is not None and roughly_fits(self.geometry(), screen.availableGeometry(), _MAX_TOLERANCE)
+
+    def looks_maximized(self) -> bool:
+        """Kullanıcının gözünde ekranı kaplamış mı (büyüt/geri yükle düğmesi bunu gösterir; tıklamak küçültür)."""
+        return self.isMaximized() or self.fills_work_area()
+
+    def _restored_rect(self, avail: QRect) -> QRect:
+        """Geri yüklenince dönülecek boyut: hatırlanan normal boyut (ekranı kaplamıyorsa), yoksa ortada %72."""
+        g = self._normal_geom
+        if g is not None and not g.isEmpty() and not roughly_fits(g, avail, _MAX_TOLERANCE):
+            return clamp_rect(g, avail)
+        nw, nh = int(avail.width() * 0.72), int(avail.height() * 0.72)
+        return QRect(avail.x() + (avail.width() - nw) // 2, avail.y() + (avail.height() - nh) // 2, nw, nh)
+
+    def settle_screen_sized_start(self) -> bool:
+        """Açılış (pencere henüz gösterilmeden): kayıtlı boyut ekranı kaplıyorsa pencere gerçekten "ekranı kaplamış"
+        açılır; geri yüklenince ortada normal boyuta döner. Bir şey değişti mi?"""
+        if not self.fills_work_area():
+            return False
+        screen = self._fit_screen()
+        self._normal_geom = self._restored_rect(screen.availableGeometry())
+        self.setGeometry(self._normal_geom)  # Qt/Windows'un normal boyutu da bu olsun (Win+Aşağı, görev çubuğu)
+        self.setWindowState((self.windowState() & ~Qt.WindowState.WindowFullScreen) | Qt.WindowState.WindowMaximized)
+        return True
+
+    def _shrink_screen_sized_normal(self) -> None:
+        """Pencere normale döndü ama ekranı kaplıyor (ör. Windows büyütülmüş boyutu normal boyut diye sakladı): gerçek
+        bir geri yükleme gibi hatırlanan / ortadaki normal boyuta in. Elle kenar sürüklenirken dokunulmaz."""
+        if self._resize_edge is not None or self._move_origin is not None or not self.fills_work_area():
+            return
+        screen = self._fit_screen()
+        self.setGeometry(self._restored_rect(screen.availableGeometry()))
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)

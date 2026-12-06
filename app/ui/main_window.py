@@ -87,6 +87,7 @@ from app.core.protocols import (
     extract_livp,
 )
 from app.core.registry import (
+    OPEN_WITH_CHOICE,
     install_context_menu,
     is_installed,
     uninstall_context_menu,
@@ -335,6 +336,8 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
     def _restore_or_place_window(self) -> None:
         geo = self.settings.value("win_geo")
         if isinstance(geo, QByteArray) and not geo.isEmpty() and self.restoreGeometry(geo):
+            # Ekranı kaplayan ama "büyütülmüş" olmayan kayıtlı boyut: gerçekten ekranı kaplamış açılsın.
+            self.settle_screen_sized_start()
             return
         screen = QApplication.primaryScreen()
         if screen is not None:
@@ -351,6 +354,10 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         self._relayout_shell()
+        # Durum değişmeden ekranı kaplayan / kaplamayan boyuta gelindi (kenar sürükleme, geri yükleme): glif yalnızca
+        # görünüm değişince yeniden çizilir.
+        if getattr(self, "_max_glyph_shown", None) is not None and self._max_glyph_shown != self.looks_maximized():
+            self._refresh_max_icon()
 
     def moveEvent(self, event) -> None:  # noqa: N802
         super().moveEvent(event)
@@ -1079,7 +1086,9 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         if btn is None:
             return
         ink = self._toolbar_ink()
-        maximized = self.isMaximized()
+        # Ekranı kaplayan normal pencere de "büyütülmüş" görünür ve düğme onu küçültür: glif/ipucu buna uysun.
+        maximized = self.looks_maximized()
+        self._max_glyph_shown = maximized
         btn.setIcon(restore_icon(ink) if maximized else maximize_icon(ink))
         btn.setToolTip(self.t("window_restore" if maximized else "window_maximize"))
 
@@ -2755,7 +2764,8 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         self._ensure_chrome_visible()
 
     def _autoplay_enabled(self) -> bool:
-        val = self.settings.value("autoplay_once", False)
+        # Varsayılan açık: Canlı Fotoğraf / video açılınca kendiliğinden oynar; dileyen menüden ya da Ayarlar'dan kapatır.
+        val = self.settings.value("autoplay_once", True)
         if isinstance(val, str):
             return val.lower() in {"1", "true", "yes"}
         return bool(val)
@@ -3275,6 +3285,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
     def _add_shell(self) -> None:
         try:
             install_context_menu()
+            self.settings.setValue(OPEN_WITH_CHOICE, "on")
             self._notice(self.t("shell_ok"))
         except OSError as exc:
             self._notice(self.t("shell_fail").format(exc), warn=True)
@@ -3282,6 +3293,8 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
     def _remove_shell(self) -> None:
         try:
             uninstall_context_menu()
+            # Kullanıcı kaldırdı: açılışta bir daha kendiliğinden eklenmez (bkz. registry.ensure_open_with_default).
+            self.settings.setValue(OPEN_WITH_CHOICE, "off")
             self._notice(self.t("shell_ok"))
         except OSError as exc:
             self._notice(self.t("shell_fail").format(exc), warn=True)

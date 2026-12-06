@@ -117,8 +117,9 @@ eşleşen videoları, çift aynı adı taşısın diye yeniden adlandırır. Yal
   Göster/Gizle, Ayarlar, Tema, Dil, Dosya Aç, Çıkış). Pencereyi kapatmak (X ya da `Alt+F4`) veya `Ctrl+Q` uygulamayı kapatır, simge de
   gider ve arka planda hiçbir şey çalışmaz; tepsi ayarı yoktur. Birden çok Lumina süreci çalışıyorsa simgeyi yalnızca biri
   gösterir; o kapanırsa simgeyi bir başkası devralır.
-- **Sistem entegrasyonu (yalnızca Windows)**: Ayarlar > Genel > Sistem Entegrasyonu, Lumina'yı "Birlikte Aç" listesine ekler
-  (yalnızca geçerli kullanıcı için, yönetici hakkı gerekmez, sağ tık menüsüne ayrı bir satır eklemez) ve Windows'un Varsayılan Uygulamalar sayfasını açar.
+- **Sistem entegrasyonu (yalnızca Windows)**: Lumina ilk açılışta kendini "Birlikte Aç" listesine ekler (yalnızca geçerli
+  kullanıcı için, yönetici hakkı gerekmez, sağ tık menüsüne ayrı bir satır eklemez). Ayarlar > Genel > Sistem Entegrasyonu
+  onu listeden çıkarır (bir daha eklenmez) ya da geri ekler ve Windows'un Varsayılan Uygulamalar sayfasını açar.
 
 ## Kurulum
 
@@ -158,8 +159,8 @@ py -3.12 -m app [dosya-ya-da-klasör]
 
 ## Kullanım
 
-- `Ctrl+O` ile dosya, `Ctrl+Shift+O` ile klasör açın; dosyayı pencereye sürükleyin, komut satırında yol verin ya da sistem
-  entegrasyonunu açtıktan sonra "Birlikte Aç"ı kullanın.
+- `Ctrl+O` ile dosya, `Ctrl+Shift+O` ile klasör açın; dosyayı pencereye sürükleyin, komut satırında yol verin ya da
+  "Birlikte Aç"ı kullanın.
 - "CANLI" düğmesi yalnızca eşleşen videosu olan fotoğraflarda görünür. `Space` oynatır ve duraklatır.
 - Güncelleyicinin dahili olarak kullandığı komut satırı bayrakları: `--show-window`, `--minimized`, `--wait-pid <pid>`, `--updated <eski-sürüm>`.
 

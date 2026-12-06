@@ -225,6 +225,19 @@ def main(argv: list[str] | None = None) -> int:
             refresh_if_stale()
         except Exception:
             pass
+        try:
+            import threading
+
+            from app.core.registry import OPEN_WITH_CHOICE, ensure_open_with_default
+            from app.core.settings_store import make_settings
+
+            # "Birlikte aç" varsayılan açık: kullanıcı kaldırmadıysa listeye eklenir (kayıt yazımı pencereyi bekletmez).
+            choice = make_settings().value(OPEN_WITH_CHOICE)
+            threading.Thread(
+                target=ensure_open_with_default, args=(choice,), name="LuminaOpenWith", daemon=True
+            ).start()
+        except Exception:
+            pass
 
     # Önceki çökme/zorla kapanmalardan kalan eski geçici dosyaları (24 saatten eski) arka planda sil.
     try:

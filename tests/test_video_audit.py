@@ -111,6 +111,9 @@ class _WindowCase(_Media):
 
         image_loader.clear_image_cache()
         self.win = MainWindow()
+        # Oynatmayı testler kendileri başlatır (ya da _autoplay_enabled'ı taklit eder); varsayılan açık otomatik
+        # oynatma araya girmesin.
+        self.win.settings.setValue("autoplay_once", False)
         self.win.sort_by = "name_asc"
         self.win.resize(900, 600)
         self.win.show()

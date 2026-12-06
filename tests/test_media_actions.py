@@ -58,6 +58,8 @@ class _WindowCase(unittest.TestCase):
         from app.ui.main_window import MainWindow
 
         cls.win = MainWindow()
+        # Bu testler oynatmayı kendileri başlatır; otomatik oynatma (varsayılan açık) araya girmesin.
+        cls.win.settings.setValue("autoplay_once", False)
         cls.win.resize(1100, 700)
         cls.win.show()
         cls.win._resume = ResumeStore(cls.work / "resume.json")  # gerçek kullanıcı verisine yazma
