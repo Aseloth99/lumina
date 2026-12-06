@@ -140,6 +140,7 @@ from app.ui.icons import (
     menu_icon,
     minimize_icon,
     more_icon,
+    no_audio_icon,
     restore_icon,
     rotate_icon,
     tracks_icon,
@@ -1128,11 +1129,26 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         if not hasattr(self, "btn_audio"):
             return
         ink = self._toolbar_ink()
+        if not self._has_audio:
+            # Ses kanalı olmayan dosya: düğme kaybolmaz (kaybolunca "ses düğmesi nerede?" deniyordu); soluk, üstü çizili
+            # hoparlör ve "Bu videoda ses yok". Tıklama, tekerlek ve ses penceresi bu durumda çalışmaz.
+            self.btn_audio.setIcon(no_audio_icon(ink))
+            self.btn_audio.setToolTip(self.t("no_audio"))
+            self.btn_audio.setProperty("muted", "false")
+            self.btn_audio.setProperty("noaudio", "true")
+            self.btn_audio.setCursor(Qt.CursorShape.ArrowCursor)
+            _polish(self.btn_audio)
+            popup = getattr(self, "volume_popup", None)
+            if popup is not None and popup.isVisible():
+                popup.hide()
+            return
         muted = self.player.muted
         self.btn_audio.setIcon(volume_icon(muted, ink))
         tt = self.t("unmute" if muted else "mute")
         self.btn_audio.setToolTip(f"{tt} (M · ↑ / ↓) · {self.t('pct').format(self.player.volume)}")
         self.btn_audio.setProperty("muted", "true" if muted else "false")
+        self.btn_audio.setProperty("noaudio", "false")
+        self.btn_audio.setCursor(Qt.CursorShape.PointingHandCursor)
         _polish(self.btn_audio)
         popup = getattr(self, "volume_popup", None)
         if popup is not None and popup.isVisible():
@@ -1150,6 +1166,8 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         self._refresh_live_overlays()
 
     def toggle_mute(self) -> None:
+        if not self._has_audio:
+            return  # sesi olmayan dosyada düğme yalnızca bilgi verir
         self._end_nav_grace()
         self.player.toggle_muted()
         if hasattr(self, "volume_popup"):
@@ -1816,7 +1834,8 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         loaded = self.current_idx >= 0
         show = live and loaded
         self.bottom_dock.sync_orb(show)
-        self.btn_audio.setVisible(show and self._has_audio)
+        # Sesi olmayan videoda da görünür: soluk "ses yok" simgesiyle (bkz. _refresh_audio_control).
+        self.btn_audio.setVisible(show)
         self._sync_seek_bar()
         self._refresh_live_icon()
         self._refresh_audio_control()
@@ -3710,7 +3729,11 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
             return super().eventFilter(watched, event)
 
         if hasattr(self, "btn_audio") and watched is self.btn_audio:
-            if event.type() == QEvent.Type.Enter:
+            if not self._has_audio:
+                # "Ses yok" düğmesi: ses penceresi açılmaz, tekerlek sesi değiştirmez (ipucu yine görünür).
+                if event.type() == QEvent.Type.Wheel:
+                    return True
+            elif event.type() == QEvent.Type.Enter:
                 self._show_volume_popup()
             elif event.type() == QEvent.Type.Leave:
                 self._vol_timer.start(500)

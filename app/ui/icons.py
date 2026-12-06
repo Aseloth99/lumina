@@ -283,6 +283,32 @@ def volume_icon(muted: bool = False, color: QColor | None = None) -> QIcon:
     return QIcon(pix)
 
 
+def no_audio_icon(color: QColor | None = None) -> QIcon:
+    """Ses kanalı olmayan video: içi boş, soluk hoparlör ve üstünden geçen çapraz çizgi (sessize alınmış ✕'ten ayrı)."""
+    color = QColor(color or QColor("#e0e0e0"))
+    color.setAlphaF(0.5)
+    pix, p = _pixmap()
+    p.setPen(_pen(color, 1.8))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawPolygon(
+        QPolygonF(
+            [
+                QPointF(6, 13),
+                QPointF(11, 13),
+                QPointF(17, 8),
+                QPointF(17, 24),
+                QPointF(11, 19),
+                QPointF(6, 19),
+            ]
+        )
+    )
+    p.drawArc(QRectF(14, 10, 10, 12), -55 * 16, 110 * 16)
+    p.setPen(_pen(color, 2.2))
+    p.drawLine(QPointF(5, 6), QPointF(27, 26))
+    p.end()
+    return QIcon(pix)
+
+
 def arrow_icon(left: bool = True, color: QColor | None = None) -> QIcon:
     """Önceki / sonraki ok ikonu — disabled durumu net biçimde ayırt edilebilir."""
     color = color or QColor("#f5f5f5")

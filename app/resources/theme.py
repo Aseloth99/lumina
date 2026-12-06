@@ -444,6 +444,10 @@ def build_stylesheet(theme: str, accent: str | None = None) -> str:
             border: 1px solid {icon_hover_border};
             color: {icon_hover_text};
         }}
+        QPushButton[role="icon"][noaudio="true"], QPushButton[role="icon"][noaudio="true"]:hover {{
+            background-color: transparent;
+            border: 1px dashed {icon_border};
+        }}
         QPushButton[role="icon"][muted="true"] {{
             background-color: {muted_bg};
             border: 1px solid {muted_border};
