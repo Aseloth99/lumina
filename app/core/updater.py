@@ -358,12 +358,13 @@ def _as_size(value) -> int:
 
 
 def _skipped_version() -> Optional[str]:
-    """Geri alınan sürüm (başlatıcının yanındaki `.skip` işareti); yalnızca derlenmiş + başlatıcılı çalışmada."""
+    """Geri alınan sürüm (`keep` klasöründeki ya da başlatıcının yanındaki `.skip` işareti); yalnızca derlenmiş +
+    başlatıcılı çalışmada."""
     try:
-        from app.core import self_update
+        from app.core import self_update, update_boot
         from app.core.paths import launcher_path
 
         launcher = launcher_path()
-        return self_update.skipped_version(str(launcher)) if launcher is not None else None
+        return self_update.skipped_version(str(launcher), update_boot.keep_path()) if launcher is not None else None
     except Exception:  # noqa: BLE001 — işaret okunamazsa sürüm önerilir
         return None

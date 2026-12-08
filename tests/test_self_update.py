@@ -9,6 +9,8 @@ import unittest
 import zipfile
 from unittest import mock
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/ (_guard)
+import _guard  # noqa: E402,F401 — gerçek kayıt defterine yazan test başarısız olur
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.core import self_update as su  # noqa: E402
@@ -356,11 +358,66 @@ class SelfUpdateTests(unittest.TestCase):
                 f.write(b"x")
         with open(self.exe + ".skip", "w") as f:
             f.write("9.9.9")
-        su.confirm_healthy(self.exe)
+        self.assertTrue(su.confirm_healthy(self.exe))
         for s in (".old", ".boot", ".bad", ".new"):
             self.assertFalse(os.path.exists(self.exe + s), s)
         self.assertEqual(su.skipped_version(self.exe), "9.9.9", "atlanan sürüm unutulmaz")
         self.assertEqual(su.startup_guard(self.exe, "1.0.1"), su.Guard.NORMAL)
+
+    def test_the_previous_version_waits_outside_the_exes_folder(self):
+        """Eski sürüm exe'nin yanında `.old` olarak kalmaz: ilk açılışta keep klasörüne taşınır, oradan geri gelir."""
+        keep = os.path.join(self.dir, "keep")
+        os.makedirs(keep)
+        files = lambda: sorted(n for n in os.listdir(self.dir) if os.path.isfile(os.path.join(self.dir, n)))
+        with open(self.exe + ".old", "wb") as f:
+            f.write(b"MZ-previous")
+        self.assertEqual(su.startup_guard(self.exe, "2.0.0", keep), su.Guard.PROBATION)
+        self.assertEqual(files(), ["App.exe"], "exe'nin yanında yalnızca exe")
+        self.assertEqual(self.read(os.path.join(keep, "previous.exe")), b"MZ-previous")
+        self.assertEqual(su.startup_guard(self.exe, "2.0.0", keep), su.Guard.PROBATION)
+        self.assertEqual(files(), ["App.exe"])
+        self.assertEqual(su.startup_guard(self.exe, "2.0.0", keep), su.Guard.ROLLED_BACK)
+        self.assertEqual(self.read(self.exe), b"MZ-previous")
+        self.assertEqual(su.skipped_version(self.exe), "2.0.0", "eski sürüm işareti exe'nin yanında bulur")
+        self.assertFalse(os.path.exists(os.path.join(keep, "previous.exe")) or os.path.exists(os.path.join(keep, "boot")))
+        # Sonraki (düzeltilmiş) sürüm bunları da toplar; atlanan sürüm oradan da okunur.
+        self.assertEqual(su.startup_guard(self.exe, "1.0.0", keep), su.Guard.NORMAL)
+        self.assertEqual(su.skipped_version(self.exe, keep), "2.0.0")
+        self.assertTrue(su.confirm_healthy(self.exe, keep))
+        self.assertEqual(files(), ["App.exe"])
+
+    def test_keep_dir_is_lumina_update_under_local_appdata(self):
+        with mock.patch.dict(os.environ, {"LOCALAPPDATA": self.dir}):
+            self.assertEqual(su.keep_dir(), os.path.join(self.dir, "Lumina", "update"))
+            self.assertTrue(os.path.isdir(os.path.join(self.dir, "Lumina", "update")))
+        with mock.patch.dict(os.environ):
+            os.environ.pop("LOCALAPPDATA", None)
+            self.assertIsNone(su.keep_dir(), "LOCALAPPDATA yoksa exe'nin yanı kullanılır")
+        blocker = os.path.join(self.dir, "dosya")
+        with open(blocker, "wb") as f:
+            f.write(b"x")
+        with mock.patch.dict(os.environ, {"LOCALAPPDATA": blocker}):
+            self.assertIsNone(su.keep_dir(), "klasör oluşturulamıyorsa exe'nin yanı")
+
+    @unittest.skipUnless(os.name == "nt", "Windows")
+    def test_confirm_healthy_reports_a_file_it_could_not_remove_yet(self):
+        import ctypes
+        keep = os.path.join(self.dir, "keep")
+        os.makedirs(keep)
+        previous = os.path.join(keep, "previous.exe")
+        with open(previous, "wb") as f:
+            f.write(b"MZ-previous")
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateFileW.restype = ctypes.c_void_p
+        # Silme paylaşımı olmadan tutuluyor (antivirüs taraması gibi).
+        handle = kernel32.CreateFileW(previous, 0x80000000, 1, None, 3, 0, None)   # GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING
+        self.assertNotEqual(handle, ctypes.c_void_p(-1).value)
+        try:
+            self.assertFalse(su.confirm_healthy(self.exe, keep))
+        finally:
+            kernel32.CloseHandle(ctypes.c_void_p(handle))
+        self.assertTrue(su.confirm_healthy(self.exe, keep), "bırakılınca silinir")
+        self.assertFalse(os.path.exists(previous))
 
 
 

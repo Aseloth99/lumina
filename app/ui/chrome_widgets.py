@@ -31,6 +31,35 @@ def polish(widget: QWidget) -> None:
     widget.update()
 
 
+class HoverGlyphButton(QPushButton):
+    """Çizim simgeli düğme; fare üzerindeyken başka renkte simge gösterir (başlıktaki kapat: kırmızı zeminde beyaz ✕).
+
+    Stil sayfasının `:hover` kuralı yalnızca zemini/yazıyı boyar; QIcon'un rengi ona uymaz (açık temada kırmızı
+    üstünde koyu çarpı kalırdı)."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._glyph = None
+        self._glyph_hover = None
+
+    def set_glyphs(self, normal, hover) -> None:
+        self._glyph, self._glyph_hover = normal, hover
+        self._sync_glyph()
+
+    def _sync_glyph(self) -> None:
+        icon = self._glyph_hover if self.underMouse() and self._glyph_hover is not None else self._glyph
+        if icon is not None:
+            self.setIcon(icon)
+
+    def enterEvent(self, event) -> None:  # noqa: N802
+        super().enterEvent(event)
+        self._sync_glyph()
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        super().leaveEvent(event)
+        self._sync_glyph()
+
+
 class OverlayHost(QWidget):
     """Video üstünde yüzen şeffaf üst pencere (tek bir kapsülü taşır).
 

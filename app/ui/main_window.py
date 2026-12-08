@@ -138,6 +138,7 @@ from app.ui.icons import (
     loop_icon,
     maximize_icon,
     menu_icon,
+    close_glyph_icon,
     minimize_icon,
     more_icon,
     no_audio_icon,
@@ -157,6 +158,7 @@ from app.core.live_worker import (
 )
 from app.ui.chrome_widgets import (
     EmptyState,
+    HoverGlyphButton,
     OverlayHost,
     Stage,
     VolumePopup,
@@ -230,7 +232,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         self.theme = str(self.settings.value("theme", "system"))  # ilk açılışta Windows'un açık/koyu ayarı
         if self.theme not in {"dark", "light", "system"}:
             self.theme = "system"
-        self.accent = theme_mod.normalize_accent(str(self.settings.value("accent", theme_mod.DEFAULT_ACCENT) or ""))
+        self.accent = theme_mod.initial_accent(self.settings)  # yeni kurulum: camgöbeği; eski kurulumun rengi değişmez
         theme_mod.set_active(accent=self.accent)  # özel kutular/simgeler pencere kurulmadan da doğru vurguyu okusun
         configure_dialogs()
         self.setWindowTitle(self.t("title"))
@@ -682,9 +684,9 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         self.btn_max.clicked.connect(self.toggle_maximize)
         nav.addWidget(self.btn_max)
 
-        self.btn_close = self._sys_button()
+        # Kapat da küçült/büyüt gibi ÇİZİM glif (metin karakteri değil): aynı kalem, aynı 16 px simge kutusu
+        self.btn_close = self._sys_button(HoverGlyphButton)
         self.btn_close.setObjectName("closeBtn")
-        self.btn_close.setText("✕")
         self.btn_close.clicked.connect(self.close)
         nav.addWidget(self.btn_close)
 
@@ -1026,8 +1028,8 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         _polish(self.btn_speed)
         _polish(self.btn_loop)
 
-    def _sys_button(self) -> QPushButton:
-        btn = QPushButton()
+    def _sys_button(self, cls=QPushButton) -> QPushButton:
+        btn = cls()
         btn.setProperty("role", "sys")
         # 36 px'lik kapsülde üstte/altta 4 px pay; marka kapsülünün yazısının yanında küçük kalmasın (30x26 / 14 px idi).
         btn.setFixedSize(34, 28)
@@ -1074,6 +1076,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         self.btn_settings.setIcon(more_icon(ink))
         self._bind_toggle_icon(self.btn_gallery, gallery_icon)
         self.btn_min.setIcon(minimize_icon(ink))
+        self.btn_close.set_glyphs(close_glyph_icon(ink), close_glyph_icon(QColor("#ffffff")))
         self._refresh_max_icon()
         self._apply_update_button()
         self.details.set_close_icon(ink)
@@ -1410,6 +1413,9 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         self.btn_fit.setToolTip(f"{self.t('fit')} (0)")
         self.btn_fill.setToolTip(self.t("fill"))
         self.btn_settings.setToolTip(self.t("settings"))
+        for btn, key in ((self.btn_min, "window_minimize"), (self.btn_close, "window_close")):
+            btn.setToolTip(self.t(key))
+            btn.setAccessibleName(self.t(key))
         self._refresh_gallery_button()
         if self.gallery is not None:
             self.gallery.set_live_text(self.t("live_badge"))
@@ -1432,6 +1438,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         self.empty.btn_folder.setText(self.t("open_folder"))
         self.lbl_busy.setText(self.t("loading"))
         self.details.btn_close.setToolTip(self.t("close_details"))
+        self.details.lang = self.lang  # tarihler dile göre yazılır (EN: "Dec 6, 2026, 2:05 PM")
         self.details.set_heading(self.t("details_title"))
         self.details.set_field_labels(
             {
@@ -2923,7 +2930,8 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
     def show_settings_menu(self) -> None:
         menu = QMenu(self)
 
-        act_settings = QAction(menu_icon("settings"), f"{self.t('settings')}…", self)
+        # "…" yalnızca dosya seçici açan / girdi isteyen komutlarda: Ayarlar bir pencere açar, üç nokta almaz
+        act_settings = QAction(menu_icon("settings"), self.t("settings"), self)
         act_settings.setShortcut(QKeySequence("Ctrl+,"))
         act_settings.triggered.connect(lambda: self.open_settings_dialog(0))
         menu.addAction(act_settings)
@@ -3114,6 +3122,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         self._notice_bound = True
         service.notice_received.connect(self._on_notice)
         service.manual_result.connect(self._on_manual_update_result)
+        service.silent_failed.connect(self._on_silent_update_failed)
         service.sync_window(self)  # pencere güncelleme bulunduktan sonra açıldıysa düğme hemen görünsün
 
     def _on_notice(self, notice) -> None:
@@ -3222,6 +3231,26 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
             self._update_version = ""
         self._apply_update_button()
 
+    def mark_update_failed(self, failed: bool = True) -> None:
+        """Sessiz güncelleme bu sürümde başarısız oldu (hizmet bildirir): ↑ düğmesinin ipucu bunu söyler; tıklamak
+        nedeni ve "Tekrar Dene"yi gösteren güncelleme penceresini açar."""
+        self._update_failed = bool(failed)
+        self._apply_update_button()
+
+    def _on_silent_update_failed(self, _version: str, _reason: str) -> None:
+        """Sakin bildirim (açılır kutu yok): kısa "Güncelleme kurulamadı" + "Tekrar Dene" düğmesi."""
+        try:
+            self._flash(self.t("update_silent_failed"), self.t("update_retry"), self._retry_failed_update, msec=8000)
+        except Exception:  # noqa: BLE001 — bildirim asla pencereyi bozmaz
+            pass
+
+    def _retry_failed_update(self) -> None:
+        from app.ui.updates import get_update_service
+
+        service = get_update_service()
+        if service is not None:
+            service.retry_failed()
+
     def _apply_update_button(self) -> None:
         """Başlıktaki ↑: yalnızca simge (metin yok), vurgu renginde; ipucu ve erişilebilir ad sürümü/dili izler."""
         btn = getattr(self, "btn_update", None)
@@ -3230,7 +3259,10 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         version = self._update_version
         btn.setText("")
         btn.setIcon(update_arrow_icon(QColor(theme_mod.palette(self._resolved_theme(), self.accent)["accent_text"])))
-        btn.setToolTip(self.t("update_pill_tip").format(version) if version else "")
+        if version and getattr(self, "_update_failed", False):
+            btn.setToolTip(self.t("update_failed_tip"))
+        else:
+            btn.setToolTip(self.t("update_pill_tip").format(version) if version else "")
         btn.setAccessibleName(self.t("update_button_name"))
         if btn.isHidden() == bool(version):  # görünürlük değişiyor: kapsül genişliği de değişir
             btn.setVisible(bool(version))

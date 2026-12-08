@@ -114,6 +114,13 @@ def _once(fn):
 def _attach_background_services(app) -> None:
     # Qt yuvasında (zamanlayıcı/sinyal) çalışır: yakalanmayan istisna PyQt6'da süreci sonlandırır.
     try:
+        # Uygulama günlüğü (LOCALAPPDATA/Lumina/logs/Lumina.log): ilk kareden sonra, günlük yazan hizmetlerden önce
+        from app.core.applog import install_app_log
+
+        install_app_log()
+    except Exception:  # noqa: BLE001 — günlük kurulamazsa görüntüleyici yine çalışır
+        pass
+    try:
         from app.ui.updates import attach_updates
 
         attach_updates(app)

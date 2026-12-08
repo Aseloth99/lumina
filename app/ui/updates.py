@@ -5,6 +5,9 @@
 * Sessiz (varsayılan, "Güncellemeleri otomatik kur"): yeni sürüm bulununca arka planda indirilip doğrulanır, Lumina
   KAPANIRKEN kurulur. Yeniden başlatma yok, pencere/kutu yok. İndirme yarıda kalırsa `last_update_check` damgalanmaz
   (24 saat denetimsiz kalmasın); tamamlanan paket (yol + sürüm + sha) ayarlarda saklanır, sonraki açılışta kullanılır.
+  Sessiz akış başarısız olursa (indirilemedi, doğrulanamadı, klasöre yazılamıyor, çıkışta kurulamadı) kullanıcı bunu
+  SAKİN biçimde görür: sürüm başına bir kez "Güncelleme kurulamadı" bildirimi (toast, "Tekrar Dene" düğmeli), başlıktaki ↑
+  düğmesinin ipucu ve Ayarlar → Hakkında'daki durum satırı + "Tekrar Dene". Açılır kutu yok.
 * Elle: başlıktaki ↑ (ya da Ayarlar'daki "↑  Güncelle · vX", tepsideki "Güncelle · vX") → güncelleme penceresi → "Şimdi güncelle" → indir → kur (iş parçacığında) →
   uygulama TEMİZ çıkar ve yeni sürüm (açık görüntüyle) başlar. Hatalar pencerede satır içi gösterilir.
 """
@@ -46,6 +49,8 @@ from app.ui.update_dialog import UpdateDialog
 _log = logging.getLogger(__name__)
 
 READY_KEY = "update_ready"  # QSettings: hazır paketin kalıcı kaydı (JSON)
+FAILED_KEY = "update_failed"  # QSettings: ÇIKIŞTA kurulamayan sessiz güncelleme (JSON: sürüm + neden); sonraki açılışta gösterilir
+FAIL_TOLD_KEY = "update_fail_told_version"  # QSettings: "Güncelleme kurulamadı" bildirimi bu sürüm için gösterildi (bir kez)
 # Son pencere kapanınca yarım kalan sessiz güncelleme için penceresiz bekleme sınırları
 LINGER_CHECK_MS = 20_000  # sürmekte olan denetim (istek zaman aşımı 10 sn)
 LINGER_DOWNLOAD_MS = 300_000  # sürmekte olan indirme (~147 MB; 8 MB/sn'de ~20 sn, yavaş bağlantıya pay)
@@ -129,6 +134,8 @@ class UpdateService(QObject):
     notice_received = pyqtSignal(object)  # duyuru satırı (ana pencere gösterir)
     # (kaynak: "menu"/"settings", sonuç: "ok"/"new"/"fail", metin) — elle denetim pop-up açmaz, arayüz gösterir
     manual_result = pyqtSignal(str, str, str)
+    # (sürüm, neden) — sessiz güncelleme başarısız oldu: pencereler kısa bir bildirim gösterir (sürüm başına bir kez)
+    silent_failed = pyqtSignal(str, str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -146,6 +153,7 @@ class UpdateService(QObject):
         self._unverified_path: Optional[str] = None  # sağlama toplamsız indirme: kullanıcı "Yine de kur" diyene dek bekler
         self._manual_origin: Optional[str] = None
         self._manual_failed = False
+        self._silent_failure: Optional[tuple[str, str]] = None  # (sürüm, neden): sessiz güncelleme bu sürümde başarısız oldu
         # Her Lumina penceresi ayrı süreçtir: aynı anda yalnızca biri sessizce indirir (diğerleri ~140 MB'ı yinelemez)
         self._download_lock = DownloadLock()
         self.checker.update_available.connect(self._on_available)
@@ -282,6 +290,7 @@ class UpdateService(QObject):
         except su.PackageError as exc:
             _log.warning("Sessiz güncelleme atlandı: %s", exc)
             self.checker.mark_checked()
+            self._note_silent_failure(version, self.installer.package_message(exc))
             return
         if not self._download_lock.try_acquire():
             # Başka bir Lumina penceresi aynı paketi şu an indiriyor (kurulumu çıkışta ilk kapanan yapar). Damga ATILMAZ:
@@ -336,6 +345,57 @@ class UpdateService(QObject):
             _log.warning("Sessiz güncelleme kurulamadı: %s", error)
             _remove_quietly(ready.path)  # çıkışta 'Tekrar dene' yok: geçici hatada da kendi paketimiz bırakılmaz
             self.installer.kept_package = None
+            self._remember_exit_failure(ready.version, str(error))
+
+    # ------------------------------------------------------------------ sessiz güncelleme hatası (sakin bildirim)
+    def silent_failure(self) -> Optional[tuple[str, str]]:
+        """(sürüm, neden): BEKLEYEN sürümün sessiz güncellemesi başarısız olduysa; yoksa None."""
+        failure = self._silent_failure
+        if failure is not None and self._pending and failure[0] == self._pending_version():
+            return failure
+        return None
+
+    def _note_silent_failure(self, version: str, reason: str) -> None:
+        """Pencerelerin ↑ düğmesi / Ayarlar satırı hatayı gösterir; bildirim (toast) sürüm başına yalnızca bir kez çıkar:
+        Lumina kısa açılıp kapanan bir görüntüleyici, aynı hata her açılışta yinelenmemeli."""
+        version = str(version)
+        self._silent_failure = (version, str(reason or ""))
+        self._sync_windows()
+        try:
+            settings = make_settings()
+            if str(settings.value(FAIL_TOLD_KEY, "") or "") == version:
+                return
+            settings.setValue(FAIL_TOLD_KEY, version)
+        except Exception:  # noqa: BLE001 — ayar okunamadı/yazılamadı: bildirimi yine göster
+            pass
+        self.silent_failed.emit(version, str(reason or ""))
+
+    def _clear_silent_failure(self) -> None:
+        if self._silent_failure is not None:
+            self._silent_failure = None
+            self._sync_windows()
+
+    @staticmethod
+    def _remember_exit_failure(version: str, reason: str) -> None:
+        """Çıkışta kurulum başarısız: gösterecek pencere kalmadı, sonraki açılışta aynı sürüm yeniden sunulunca gösterilir."""
+        try:
+            make_settings().setValue(FAILED_KEY, json.dumps({"version": str(version), "reason": str(reason)}))
+        except Exception:  # noqa: BLE001 — kapanışı asla bozma
+            pass
+
+    def _restore_exit_failure(self, version: str) -> None:
+        try:
+            settings = make_settings()
+            raw = settings.value(FAILED_KEY, "")
+            if not raw:
+                return
+            settings.remove(FAILED_KEY)  # bir kez gösterilir; başka sürümün kaydı da artık geçersiz
+            data = json.loads(str(raw))
+            failed, reason = str(data["version"]), str(data.get("reason", ""))
+        except Exception:  # noqa: BLE001 — bozuk kayıt: yok say
+            return
+        if failed == str(version):
+            self._note_silent_failure(failed, reason)
 
     def _release_skipped_package(self, ready: _Ready) -> None:
         """Çıkışta kurulum atlandı. Ayardaki kayıt hâlâ BU pakete işaret ediyorsa (önceki güncelleme doğrulanmadı) sonraki açılış
@@ -432,6 +492,8 @@ class UpdateService(QObject):
     def sync_window(self, window) -> None:
         if hasattr(window, "mark_update_available"):
             version = self._pending_version() if self._pending else ""
+            if hasattr(window, "mark_update_failed"):  # önce durum, sonra düğme: düğme metni/ipucu hatayı bilsin
+                window.mark_update_failed(self.silent_failure() is not None)
             window.mark_update_available(bool(version), version)
 
     # ------------------------------------------------------------------ elle denetim (pop-up yok)
@@ -481,6 +543,9 @@ class UpdateService(QObject):
         if self._thread is not None and self._thread.isRunning() and (self._job or {}).get("version") != version:
             self._restart_silent = True
             self.installer.cancel_download()
+        if self._silent_failure is not None and self._silent_failure[0] != version:
+            self._silent_failure = None  # eski sürümün hatası yeni sürümü ilgilendirmez
+        self._restore_exit_failure(version)
         self._sync_windows()
         self._maybe_silent_download()
 
@@ -519,6 +584,7 @@ class UpdateService(QObject):
             return
         if self._installing:
             return
+        self._clear_silent_failure()  # kullanıcı elle deniyor: sonuç artık pencerede (satır içi) görünür
         version = self._pending_version()
         ready = self._ready
         if ready is not None and ready.version == version and os.path.exists(ready.path):
@@ -568,6 +634,7 @@ class UpdateService(QObject):
             mandatory = bool((self._pending or {}).get("mandatory"))
             self._set_ready(path, version, checksum, mandatory)
             self.checker.mark_checked()  # paket elde: yarın değil, kurulana dek bir sonraki açılışlarda da kullanılır
+            self._clear_silent_failure()  # önceki deneme başarısızdı ama bu kez indirildi
             return
         if not verified:
             self._unverified_path = path
@@ -580,10 +647,13 @@ class UpdateService(QObject):
             return
         job = self._job or {}
         kind = getattr(self.installer, "last_fail_kind", "download")
+        version = str(job.get("version") or self._pending_version())
         if job.get("silent") or self.dialog is None:
             _log.warning("Sessiz güncelleme indirilemedi: %s", err)
             if kind == "checksum":
                 self.checker.mark_checked()  # kesin hata: her açılışta yeniden 200 MB indirme olmasın
+            # Yutulmaz: açılır kutu yok, ama ↑ düğmesi / Ayarlar satırı / kısa bildirim "Güncelleme kurulamadı" der.
+            self._note_silent_failure(version, err)
             return
         self.dialog.show_error(err)
 
@@ -696,8 +766,13 @@ class UpdateService(QObject):
             _remove_quietly(path)  # kullanıcı "Yine de kur" demeden kapattı
             self.installer.downloaded_file = None
 
-    def open_pending(self) -> None:
-        """Rozet üzerinden mevcut güncelleme penceresini göster."""
+    def retry_failed(self) -> None:
+        """ "Tekrar Dene" (bildirimdeki düğme, Ayarlar satırı): güncelleme penceresi açılır ve indirme hemen başlar."""
+        self.open_pending(retry=True)
+
+    def open_pending(self, retry: bool = False) -> None:
+        """Rozet üzerinden mevcut güncelleme penceresini göster. Sessiz güncelleme başarısız olduysa pencere nedeni satır içi
+        gösterir ve birincil düğme "Tekrar Dene" olur; `retry=True` ise beklemeden yeniden dener."""
         if not self._pending:
             return
         if self.dialog is not None:
@@ -722,6 +797,11 @@ class UpdateService(QObject):
         dialog.update_deferred.connect(self._defer)
         dialog.update_cancelled.connect(self._cancel)
         dialog.finished.connect(lambda *_: self._dialog_closed(dialog))
+        failure = self.silent_failure()
+        if retry and failure is not None:
+            QTimer.singleShot(0, dialog.start_update)  # pencere görünür görünmez: indir → kur
+        elif failure is not None:
+            dialog.show_error(failure[1] or t("update_silent_failed", getattr(dialog, "_lang", None)))
         dialog.exec()
 
 

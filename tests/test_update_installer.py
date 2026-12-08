@@ -22,6 +22,10 @@ import zipfile
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if os.name == "nt":  # çevrim dışı Qt'de yazı tipi veritabanı yok: gerçek klasör verilmezse her harf 12 px kutu ölçülür
+    os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/ (_guard)
+import _guard  # noqa: E402,F401 — gerçek kayıt defterine yazan test başarısız olur
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from PyQt6.QtCore import QCoreApplication  # noqa: E402
@@ -443,10 +447,27 @@ class InstallTest(unittest.TestCase):
         self.assertTrue(os.path.exists(pkg))
 
     def test_recovery_point_is_visible_next_to_the_launcher(self) -> None:
-        self.assertFalse(self.inst.recovery_point_exists())
-        with mock.patch.object(su, "spawn"):
-            self.assertIsNone(self.inst.install_blocking(self.pkg(fake_pe(0x8664, b"-n")), relaunch=False))
-        self.assertTrue(self.inst.recovery_point_exists(), "kurulumdan sonra .old var: ikinci kurulum onu ezmemeli")
+        local = os.path.join(self._tmp.name, "yerel")
+        with mock.patch.dict(os.environ, {"LOCALAPPDATA": local}):
+            self.assertFalse(self.inst.recovery_point_exists())
+            with mock.patch.object(su, "spawn"):
+                self.assertIsNone(self.inst.install_blocking(self.pkg(fake_pe(0x8664, b"-n")), relaunch=False))
+            self.assertTrue(self.inst.recovery_point_exists(), "kurulumdan sonra .old var: ikinci kurulum onu ezmemeli")
+
+    def test_recovery_point_kept_outside_the_launchers_folder_counts_too(self) -> None:
+        """B8: yeni sürüm ilk açılışında `.old`'u LOCALAPPDATA/Lumina/update/previous.exe'ye taşır; o da kurtarma noktasıdır."""
+        local = os.path.join(self._tmp.name, "yerel")
+        keep = os.path.join(local, "Lumina", "update")
+        with mock.patch.dict(os.environ, {"LOCALAPPDATA": local}):
+            self.assertFalse(self.inst.recovery_point_exists())
+            self.assertFalse(os.path.exists(keep), "yalnızca bakılır: klasör oluşturulmaz")
+            os.makedirs(keep)
+            with open(os.path.join(keep, "previous.exe"), "wb") as f:
+                f.write(b"MZ-eski")
+            self.assertTrue(self.inst.recovery_point_exists())
+        with mock.patch.dict(os.environ):
+            os.environ.pop("LOCALAPPDATA", None)
+            self.assertFalse(self.inst.recovery_point_exists())
 
     def test_missing_package_file(self) -> None:
         self.assertIn("bulunamadı", self.inst.install_blocking(os.path.join(self._tmp.name, "yok.pkg"), relaunch=True))

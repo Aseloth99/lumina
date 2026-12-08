@@ -7,8 +7,8 @@
 * Tepsi sistemde yoksa (ör. GNOME'da eklenti yok) sessizce simgesiz çalışır.
 * Menü yalnızca kendi sürecinin pencerelerini yönetir: etkin pencere, yoksa en eski açık pencere.
 
-Menü (dört uygulamada aynı iskelet): [Güncelle · vX (yalnızca güncelleme bekliyorsa)] — Göster/Gizle (pencere durumuna göre),
-Ayarlar, Tema ▸ (Sistem, Koyu, Açık), Dil ▸ — Dosya Aç… — Çıkış. Simgeye tek tık pencereyi açar/öne getirir.
+Menü (dört uygulamada aynı iskelet, ayırıcı yok): [Güncelle · vX (yalnızca güncelleme bekliyorsa)], Göster/Gizle (pencere
+durumuna göre), Ayarlar, Tema ▸ (Sistem, Koyu, Açık), Dil ▸, Dosya Aç…, Çıkış. Simgeye tek tık pencereyi açar/öne getirir.
 """
 
 from __future__ import annotations
@@ -164,7 +164,7 @@ class LuminaTray(QObject):
         menu.setDefaultAction(self.update_action)
         self.update_action.triggered.connect(lambda *_: self._on_update())
         menu.addAction(self.update_action)
-        self.update_separator = menu.addSeparator()
+        # Tepsi menüsünde ayırıcı YOK (beş uygulamada aynı): satırlar tek blok
 
         # Göster/Gizle: pencere durumuna göre DİNAMİK (menü her açılışta yeniden okunur)
         self.show_action = QAction(menu_icon("view"), "", menu)
@@ -200,14 +200,10 @@ class LuminaTray(QObject):
             self.lang_menu.addAction(act)
             self._lang_actions[code] = act
 
-        menu.addSeparator()
-
-        # Uygulamaya özel öğe (kendi ayırıcısıyla)
+        # Uygulamaya özel öğe
         self.open_action = QAction(menu_icon("file"), "", menu)
         self.open_action.triggered.connect(lambda *_: self._on_open())
         menu.addAction(self.open_action)
-
-        menu.addSeparator()
 
         self.quit_action = QAction(menu_icon("exit"), "", menu)
         self.quit_action.triggered.connect(lambda *_: self.quit_app())
@@ -260,7 +256,6 @@ class LuminaTray(QObject):
             version = ""
         self.update_action.setText(t("tray_update_now", lang).format(version=version) if version else t("update_now", lang))
         self.update_action.setVisible(bool(version))
-        self.update_separator.setVisible(bool(version))
 
     def _on_about_to_show(self) -> None:
         self.refresh()

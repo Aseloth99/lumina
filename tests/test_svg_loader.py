@@ -10,6 +10,10 @@ import tempfile
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if os.name == "nt":  # çevrim dışı Qt'de yazı tipi veritabanı yok: gerçek klasör verilmezse her harf 12 px kutu ölçülür
+    os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/ (_guard)
+import _guard  # noqa: E402,F401 — gerçek kayıt defterine yazan test başarısız olur
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from PyQt6.QtWidgets import QApplication
@@ -168,7 +172,9 @@ class SvgLoaderTest(unittest.TestCase):
 
         self.assertEqual(_human_size(300), "300 B")
         self.assertEqual(_human_size(1536), "1.5 KB")
-        self.assertEqual(_human_size(3 * 1024 * 1024), "3.00 MB")
+        self.assertEqual(_human_size(3 * 1024 * 1024), "3.0 MB")
+        self.assertEqual(_human_size(int(2.35 * 1024 * 1024)), "2.3 MB", "tek ondalık (beş uygulamada aynı)")
+        self.assertEqual(_human_size(5 * 1024 * 1024 * 1024 // 2), "2.5 GB")
         self.assertEqual(collect_details(self._write("kb.svg", DARK_SHAPE))["size"], f"{len(DARK_SHAPE.encode())} B")
 
     def test_svg_is_listed_and_registered_without_taking_over_the_default(self) -> None:

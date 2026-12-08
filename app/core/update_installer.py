@@ -270,9 +270,14 @@ class UpdateInstaller(QObject):
         su.check_writable(self.exe_path())
 
     def recovery_point_exists(self) -> bool:
-        """Başlatıcının yanında `.old` var mı: önceki (henüz doğrulanmamış) bir güncelleme ya da başka bir Lumina penceresi
-        kurmuş demektir; üstüne yazılırsa geri alma noktası kaybolur."""
-        return os.path.exists(su.with_suffix(self.exe_path(), ".old"))
+        """Başlatıcının yanında `.old` (ya da `keep` klasöründe saklanan eski sürüm) var mı: önceki (henüz doğrulanmamış)
+        bir güncelleme ya da başka bir Lumina penceresi kurmuş demektir; üstüne yazılırsa geri alma noktası kaybolur."""
+        if os.path.exists(su.with_suffix(self.exe_path(), ".old")):
+            return True
+        from app.core.update_boot import keep_path
+
+        keep = keep_path()
+        return bool(keep) and os.path.exists(su._probation_files(self.exe_path(), keep)[0])
 
     def cancel_download(self) -> None:
         self._cancel = True

@@ -22,6 +22,24 @@ from app.core.version import get_version
 
 VALUE_FLAGS = ("--wait-pid", "--updated")
 BOOL_FLAGS = ("--show-window", "--minimized")
+CONFIRM_RETRY_MS = 60_000  # silinemeyen (ör. antivirüsün taradığı) eski sürüm dakikada bir yeniden denenir
+CONFIRM_TRIES = 30
+
+
+def keep_path() -> Optional[str]:
+    """`self_update.keep_dir()` ile aynı klasör (eski sürüm + açılış sayacı + atlanan sürüm; LOCALAPPDATA altında
+    Lumina/update), ama klasörü OLUŞTURMAZ ve `self_update`'i içe aktarmaz: olağan açılışta yalnızca bakılır."""
+    base = os.environ.get("LOCALAPPDATA")
+    return os.path.join(base, "Lumina", "update") if base else None
+
+
+def _update_trace(launcher: str) -> bool:
+    """Güncelleme izi var mı: başlatıcının yanında `.old` / `.boot` / `.skip` (taşınacak) ya da saklanan eski sürüm."""
+    if any(os.path.exists(launcher + suffix) for suffix in (".old", ".boot", ".skip")):
+        return True
+    keep = keep_path()
+    return bool(keep) and os.path.exists(os.path.join(keep, "previous.exe"))
+
 
 def flag_value(argv: list[str], name: str) -> Optional[str]:
     for i, arg in enumerate(argv):
@@ -65,6 +83,7 @@ class BootState:
     show_window: bool = False
     rolled_back: bool = False
     launcher: Optional[str] = None
+    keep: Optional[str] = None  # eski sürümün beklediği klasör (self_update.keep_dir()); yoksa başlatıcının yanı
 
 
 def _su():
@@ -89,10 +108,11 @@ def begin(argv: list[str]) -> BootState:
         if launcher is None:
             return state
         state.launcher = str(launcher)
-        if not os.path.exists(state.launcher + ".old"):
+        if not _update_trace(state.launcher):
             return state  # olağan yol: güncelleme denemesi yok, modül içe aktarılmaz
         su = _su()
-        state.guard = su.startup_guard(state.launcher, get_version())
+        state.keep = su.keep_dir()
+        state.guard = su.startup_guard(state.launcher, get_version(), state.keep)
         if state.guard == su.Guard.ROLLED_BACK:
             state.rolled_back = True
             path = launch_path(argv)
@@ -143,12 +163,14 @@ def _arm_bad_cleanup(app, launcher: str) -> None:
 
 def arm(app, state: BootState) -> None:
     """Yeni sürüm (deneme sürecinde) 60 sn çalışınca VE temiz çıkışta kendini kanıtlar: eski exe ve yan dosyalar silinir.
+    O an silinemeyen dosya (başka bir program tutuyor) dakikada bir, en çok `CONFIRM_TRIES` kez yeniden denenir.
 
     Yalnızca DENEME sürecindeki açılış doğrular: güncellemeden önce açılmış eski bir süreç (ya da güncellemeyi kendisi
     kuran süreç) kapanırken yeni sürümün kurtarma noktasını silmemeli.
 
     Geri alınan eski sürüm NORMAL açılır (`.old` yok) ama bozuk sürümün tam başlatıcı kopyası `.bad` (~139 MB) kalmıştır: normal
-    açılışta `.bad` varsa aynı sağlıklı süre / temiz çıkışta YALNIZCA `.bad` silinir (`.skip` kalır: bozuk sürüm bir daha önerilmez)."""
+    açılışta `.bad` varsa aynı sağlıklı süre / temiz çıkışta YALNIZCA `.bad` silinir (`.skip` kalır: bozuk sürüm bir daha önerilmez;
+    bir sonraki güncelleme izli açılışta `keep` klasörüne taşınır)."""
     if state.launcher is None:
         return
     if state.guard == "normal":
@@ -161,11 +183,17 @@ def arm(app, state: BootState) -> None:
     su = _su()
     done: list[bool] = []
 
+    def retry(tries_left: int) -> None:
+        if _update_in_flight():
+            return  # bu süreç yeni bir güncelleme kurdu: yan dosyalar artık onun kurtarma noktası
+        if not su.confirm_healthy(state.launcher, state.keep) and tries_left > 1:
+            QTimer.singleShot(CONFIRM_RETRY_MS, lambda: retry(tries_left - 1))
+
     def confirm() -> None:
         if done or _update_in_flight():
             return
         done.append(True)
-        su.confirm_healthy(state.launcher)
+        retry(CONFIRM_TRIES)
 
     QTimer.singleShot(int(su.HEALTHY_AFTER_SECONDS * 1000), confirm)
     # Temiz çıkış (kullanıcı kapattı) "çökme" değildir: Lumina'da kısa oturumlar normaldir (bir fotoğrafa bakıp kapatmak);

@@ -36,9 +36,9 @@ def _format_bytes(size: int) -> str:
     value = float(size)
     for unit in ("B", "KB", "MB", "GB", "TB"):
         if value < 1024.0:
-            return f"{value:.2f} {unit}"
+            return f"{value:.1f} {unit}" if unit != "B" else f"{int(value)} B"
         value /= 1024.0
-    return f"{value:.2f} PB"
+    return f"{value:.1f} PB"
 
 
 class UpdateDialog(ChromeDialog):
@@ -185,6 +185,11 @@ class UpdateDialog(ChromeDialog):
         self._show_downloading_state()
         self.update_accepted.emit()
 
+    def start_update(self) -> None:
+        """Birincil düğmeye basılmış gibi başlat ("Tekrar Dene" kısayolu); yalnızca boşta ya da hata durumunda."""
+        if self._state in ("idle", "error") and self.update_btn.isEnabled():
+            self._on_update()
+
     def _on_later(self) -> None:
         if not self.is_downloading and not self.is_installing:
             self.reject()
@@ -245,7 +250,7 @@ class UpdateDialog(ChromeDialog):
 
     def update_download_progress(self, downloaded: int, total: int, speed_mbps: float) -> None:
         downloaded_str = _format_bytes(downloaded)
-        speed_str = f"{speed_mbps:.2f} MB/s" if speed_mbps > 0 else ""
+        speed_str = f"{speed_mbps:.1f} MB/s" if speed_mbps > 0 else ""
         if total > 0:
             if self.progress_bar.maximum() == 0:
                 self.progress_bar.setRange(0, 100)

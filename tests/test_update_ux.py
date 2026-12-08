@@ -17,7 +17,11 @@ import unittest
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if os.name == "nt":  # çevrim dışı Qt'de yazı tipi veritabanı yok: gerçek klasör verilmezse her harf 12 px kutu ölçülür
+    os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"))
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/ (_guard)
+import _guard  # noqa: E402,F401 — gerçek kayıt defterine yazan test başarısız olur
 sys.path.insert(0, str(ROOT))
 
 from PyQt6.QtCore import QCoreApplication, QEvent, QEventLoop, QSettings, QTimer  # noqa: E402
@@ -931,7 +935,7 @@ class ManualFlowTest(_Base):
         dialog = self._open(service)
         self.assertEqual(dialog.state, "idle")
         self.assertFalse(dialog.size_label.isHidden())
-        self.assertIn("5.00 MB", dialog.size_label.text())
+        self.assertIn("5.0 MB", dialog.size_label.text())
         self.assertEqual((dialog.later_btn.isHidden(), dialog.update_btn.isHidden(), dialog.cancel_btn.isHidden()), (False, False, True))
 
     def test_update_click_checks_writability_first_and_reports_inline_then_retry_works(self):

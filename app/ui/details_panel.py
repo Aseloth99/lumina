@@ -129,6 +129,7 @@ class DetailsPanel(QFrame):
         self._dark = True
         self._token = 0
         self._labels: dict[str, str] = {}
+        self.lang: str | None = None  # ana pencere verir; tarih alanları dile göre biçimlenir
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 12, 10, 14)
@@ -308,6 +309,10 @@ class DetailsPanel(QFrame):
         # Fields
         for k in keys:
             v = str(data[k])
+            if k in ("created", "modified", "taken"):
+                from app.resources.locales import format_datetime
+
+                v = format_datetime(v, self.lang)
             row_box = QWidget()
             row_box.setStyleSheet("background: transparent; border: none;")
             row_lay = QVBoxLayout(row_box)

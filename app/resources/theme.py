@@ -2,7 +2,8 @@
 
 * Koyu ve açık zemin ailesi MediaCompressor/TransferTCP/FlexiKey ile aynıdır (nötr gri; lacivert/slate yok).
 * Vurgu rengi 10 anahtarlı Material ailesidir (`ACCENTS`, MediaCompressor ile aynı anahtar, ad ve onaltılık değerler).
-  Varsayılan `blue`: Lumina'nın eski gök mavisine en yakın anahtar.
+  Varsayılan `cyan` (Material Cyan; beş uygulamada aynı) YALNIZCA yeni kurulumda: eski kurulum, hiç renk seçmemiş olsa
+  bile eski varsayılanı (`blue`) korur (`initial_accent`).
 * `palette(tema, vurgu)` her yüzey/yazı/vurgu rengini hazır verir; metin-zemin çiftleri 4,5:1 kontrastı sağlar
   (`tests/test_theme.py` tüm vurgu x tema birleşimlerini denetler).
 * `active_*` durumu en son uygulanan temayı/vurguyu tutar: simgeler, menüler ve özel kutular (`message_box`) buradan okur.
@@ -10,7 +11,8 @@
 
 from __future__ import annotations
 
-DEFAULT_ACCENT = "blue"
+DEFAULT_ACCENT = "cyan"
+LEGACY_DEFAULT_ACCENT = "blue"  # 6 Aralık 2026 öncesinin varsayılanı: o kurulumlar bu rengi görmeye devam eder
 
 # Vurgu renkleri: MediaCompressor `ACCENTS` ile aynı (anahtar, etiket anahtarı, onaltılık değerler).
 ACCENTS: dict[str, dict[str, str]] = {
@@ -112,6 +114,28 @@ def readable(color: str, background: str, target: float = 4.5) -> str:
 # ---------------------------------------------------------------------------------------------------------------
 def normalize_accent(key: str | None) -> str:
     return key if key in ACCENTS else DEFAULT_ACCENT
+
+
+def initial_accent(settings) -> str:
+    """Açılıştaki vurgu rengi. Kayıtlı seçim asla değişmez. Kayıt yoksa: hiç ayarı olmayan (YENİ) kurulum camgöbeği
+    alır; ayarları olan ama renk seçmemiş (eski) kurulum o güne dek gördüğü maviyi korur. Karar bir kez verilip
+    kaydedilir (sonraki açılışta ayarlar artık boş değildir)."""
+    try:
+        stored = settings.value("accent", None)
+    except Exception:  # noqa: BLE001 — okunamayan ayar: varsayılan
+        return DEFAULT_ACCENT
+    if stored is not None and str(stored) != "":
+        return normalize_accent(str(stored))
+    try:
+        fresh = not settings.allKeys()
+    except Exception:  # noqa: BLE001
+        fresh = True
+    accent = DEFAULT_ACCENT if fresh else LEGACY_DEFAULT_ACCENT
+    try:
+        settings.setValue("accent", accent)
+    except Exception:  # noqa: BLE001 — yazılamadı: bu oturumda yine aynı renk kullanılır
+        pass
+    return accent
 
 
 def normalize_theme(name: str | None) -> str:
@@ -325,11 +349,11 @@ def build_stylesheet(theme: str, accent: str | None = None) -> str:
         active_bg, active_border, active_text = rgba(p["accent"], 0.35), p["accent_edge"], "#ffffff"
         active_hover_bg, active_hover_border = rgba(p["accent"], 0.50), p["accent_hi"]
         sys_hover = a(0.10)
-        menu_bg, menu_border = "rgba(30, 30, 30, 0.97)", a(0.12)
+        menu_bg, menu_border = p["raised"], p["border"]
         menu_text = p["text"]
         checked_bg = rgba(p["accent"], 0.22)
-        sep = a(0.08)
-        tip_bg, tip_border = "rgba(37, 37, 37, 0.96)", a(0.18)
+        sep = p["border"]
+        tip_bg, tip_border = p["raised"], p["border"]
         panel_border, rule = a(0.10), a(0.12)
         scroll_track, scroll = "#1f1f1f", "#575757"
         details_title, details_value = p["text"], p["text"]
@@ -355,11 +379,11 @@ def build_stylesheet(theme: str, accent: str | None = None) -> str:
         active_bg, active_border, active_text = rgba(p["accent2"], 0.22), p["accent_edge"], p["accent_text"]
         active_hover_bg, active_hover_border = rgba(p["accent2"], 0.32), p["accent_edge"]
         sys_hover = a(0.08)
-        menu_bg, menu_border = "rgba(255, 255, 255, 0.96)", a(0.10)
+        menu_bg, menu_border = p["raised"], p["border"]
         menu_text = p["ink"]
         checked_bg = rgba(p["accent2"], 0.14)
-        sep = a(0.08)
-        tip_bg, tip_border = "rgba(255, 255, 255, 0.96)", a(0.16)
+        sep = p["border"]
+        tip_bg, tip_border = p["raised"], p["border"]
         panel_border, rule = a(0.10), a(0.12)
         scroll_track, scroll = "#d8d8d8", "#a3a3a3"
         details_title, details_value = p["text"], p["text"]
@@ -473,7 +497,7 @@ def build_stylesheet(theme: str, accent: str | None = None) -> str:
             min-height: 24px;
         }}
         QFrame#navBar QPushButton[role="sys"] {{
-            border-radius: 7px;
+            border-radius: 6px;
             min-width: 34px;  /* = _sys_button'ın setFixedSize genişliği: kapsül daralınca düğmeler (↑ dahil) ezilmesin */
             min-height: 28px;
         }}
@@ -485,10 +509,6 @@ def build_stylesheet(theme: str, accent: str | None = None) -> str:
         }}
         QPushButton[role="sys"][active="true"]:hover {{
             background-color: {active_hover_bg};
-        }}
-        QPushButton#closeBtn {{
-            font-size: 12px;
-            font-weight: 700;
         }}
         QPushButton#closeBtn:hover, QPushButton#detailsClose:hover {{
             background: #ef4444;
@@ -538,19 +558,21 @@ def build_stylesheet(theme: str, accent: str | None = None) -> str:
         QLabel#emptyTitle {{ font-size: 22px; font-weight: 700; color: {p['text']}; }}
         QLabel#emptySub {{ font-size: 13px; color: {p['text_muted']}; }}
         QLabel#osdText {{ font-size: 15px; font-weight: 700; color: {p['text']}; background: transparent; }}
+        /* menü ve ipucu: dört uygulamada aynı ölçü (MediaCompressor): 10 px köşe, 6 px dolgu, satır 8/28/8/16, 6 px köşe */
         QMenu {{
             background-color: {menu_bg};
             border: 1px solid {menu_border};
             border-radius: 10px;
-            padding: 4px;
+            padding: 6px;
         }}
         QMenu::item {{
             color: {menu_text};
-            padding: 5px 14px 5px 22px;
-            border-radius: 5px;
-            font-size: 12px;
+            padding: 8px 28px 8px 16px;
+            border-radius: 6px;
+            font-size: 13px;
         }}
-        QMenu::icon {{ padding-left: 6px; }}
+        QMenu::icon {{ padding-left: 6px; padding-right: 6px; }}
+        QMenu::right-arrow {{ width: 8px; height: 8px; margin-right: 8px; }}
         QMenu::item:selected {{
             background-color: {p['fill']};
             color: {p['on_fill']};
@@ -573,13 +595,13 @@ def build_stylesheet(theme: str, accent: str | None = None) -> str:
             margin: 0px;
         }}
 
-        QMenu::separator {{ height: 1px; background: {sep}; margin: 3px 6px; }}
+        QMenu::separator {{ height: 1px; background: {sep}; margin: 4px 6px; }}
         QToolTip {{
             color: {p['text']};
             background-color: {tip_bg};
             border: 1px solid {tip_border};
             border-radius: 8px;
-            padding: 5px 8px;
+            padding: 6px 10px;
         }}
         QListWidget#filmstrip {{
             background: transparent;
@@ -743,6 +765,8 @@ def dialog_stylesheet(theme: str, accent: str | None = None) -> str:
             border: 1px solid {edge};
             border-radius: 8px;
         }}
+        /* sayfa/bölüm başlığı (dört uygulamada aynı): nötr yazı rengi, 16 px (= 12 pt), 700; vurgu rengi DEĞİL */
+        QLabel#section_header {{ color: {p['text']}; font-size: 16px; font-weight: 700; }}
         QLabel#card_title {{ color: {p['text']}; font-size: 13px; font-weight: 700; }}
         QLabel#card_subtitle {{ color: {p['text_muted']}; font-size: 12px; }}
         QLabel#hint_label {{ color: {p['text_muted']}; font-size: 12px; }}

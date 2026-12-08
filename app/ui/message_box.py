@@ -48,6 +48,7 @@ from PyQt6.QtWidgets import (
     QSizePolicy,
     QSpinBox,
     QTextBrowser,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -88,7 +89,7 @@ _DETAILS_H = 150
 # ---------------------------------------------------------------------------------------------------------------
 # Yapılandırma
 # ---------------------------------------------------------------------------------------------------------------
-_CFG: dict = {"palette": None, "icon": None, "accent": None, "lang": None, "texts": None}
+_CFG: dict = {"palette": None, "icon": None, "accent": None, "lang": None, "texts": None, "combo_arrow": None}
 _TEST_HOOK = None
 
 
@@ -99,6 +100,7 @@ def configure(
     *,
     lang_provider: Callable[[], str] | None = None,
     button_texts=None,
+    combo_arrow_provider: Callable[[str, str], str] | None = None,
 ) -> None:
     """Uygulamanın paletini/simgesini/dilini bağlar (yalnızca verilenler değişir; sıfırlamak için reset_configuration).
 
@@ -106,6 +108,7 @@ def configure(
     (eksik anahtarlar nötr gri varsayılanla tamamlanır; FlexiKey'in surface2/is_dark anahtarları da anlaşılır).
     accent_provider() -> "#RRGGBB": verilirse paletin vurgusunu ezer. lang_provider() -> "tr" | "en" | "auto".
     button_texts: callable(StandardButton) -> str | None, ya da {StandardButton | "ok": "Tamam"} sözlüğü.
+    combo_arrow_provider(seçici, renk) -> QSS: verilirse girdi kutusundaki açılır okun stili uygulamanın temasından gelir.
     """
     if palette_provider is not None:
         _CFG["palette"] = palette_provider
@@ -117,6 +120,8 @@ def configure(
         _CFG["lang"] = lang_provider
     if button_texts is not None:
         _CFG["texts"] = button_texts
+    if combo_arrow_provider is not None:
+        _CFG["combo_arrow"] = combo_arrow_provider
 
 
 def reset_configuration() -> None:
@@ -137,7 +142,7 @@ _TEXTS = {
         "abort": "Durdur", "yes_to_all": "Tümüne Evet", "no_to_all": "Tümüne Hayır", "save_all": "Tümünü Kaydet",
         "help": "Yardım", "reset": "Sıfırla", "restore_defaults": "Varsayılanları Geri Yükle", "delete": "Sil",
         "details_show": "Ayrıntıları Göster", "details_hide": "Ayrıntıları Gizle",
-        "copy": "Kopyala", "select_all": "Tümünü Seç", "close_tip": "Kapat",
+        "copy": "Kopyala", "select_all": "Tümünü Seç", "close_tip": "Kapat", "copied": "Kopyalandı",
     },
     "en": {
         "ok": "OK", "cancel": "Cancel", "yes": "Yes", "no": "No", "close": "Close", "save": "Save",
@@ -145,7 +150,7 @@ _TEXTS = {
         "abort": "Abort", "yes_to_all": "Yes to All", "no_to_all": "No to All", "save_all": "Save All",
         "help": "Help", "reset": "Reset", "restore_defaults": "Restore Defaults", "delete": "Delete",
         "details_show": "Show Details", "details_hide": "Hide Details",
-        "copy": "Copy", "select_all": "Select All", "close_tip": "Close",
+        "copy": "Copy", "select_all": "Select All", "close_tip": "Close", "copied": "Copied",
     },
 }
 
@@ -165,11 +170,12 @@ _STD_ROLES = {
     _SB.Reset: _BR.ResetRole, _SB.RestoreDefaults: _BR.ResetRole, _SB.Help: _BR.HelpRole, _SB.Yes: _BR.YesRole,
     _SB.YesToAll: _BR.YesRole, _SB.No: _BR.NoRole, _SB.NoToAll: _BR.NoRole,
 }
-# Soldan sağa dizilim: onaylayanlar önce, vazgeçenler sona (Windows düzeni: Evet Hayır İptal)
+# Soldan sağa dizilim: vazgeçenler önce, onaylayan (ana) düğme en sağda (İptal Hayır Evet)
 _ROLE_ORDER = {
-    _BR.AcceptRole: 0, _BR.YesRole: 1, _BR.ActionRole: 2, _BR.ApplyRole: 3, _BR.DestructiveRole: 4,
-    _BR.NoRole: 5, _BR.ResetRole: 6, _BR.RejectRole: 7, _BR.HelpRole: 8, _BR.InvalidRole: 9,
+    _BR.HelpRole: 0, _BR.RejectRole: 1, _BR.ResetRole: 2, _BR.NoRole: 3, _BR.DestructiveRole: 4,
+    _BR.ApplyRole: 5, _BR.ActionRole: 6, _BR.YesRole: 7, _BR.AcceptRole: 8, _BR.InvalidRole: 9,
 }
+# Standart düğmelerin eklenme sırası; aynı rol içinde İLK eklenen en sağda durur (bkz. _ordered)
 _STD_ORDER = [
     _SB.Ok, _SB.Open, _SB.Save, _SB.SaveAll, _SB.Yes, _SB.YesToAll, _SB.Abort, _SB.Retry, _SB.Ignore, _SB.Apply,
     _SB.No, _SB.NoToAll, _SB.Discard, _SB.Reset, _SB.RestoreDefaults, _SB.Close, _SB.Cancel, _SB.Help,
@@ -188,6 +194,14 @@ def _lang() -> str:
     if not code or code == "auto":
         code = QLocale.system().name().lower()  # tr_TR
     return "tr" if code.startswith("tr") else "en"
+
+
+def flash_copied(widget) -> None:
+    """Panoya kopyalandıktan sonra imlecin yanında kısa "Kopyalandı" ipucu (sessiz kopyalama geri bildirimsizdi)."""
+    try:
+        QToolTip.showText(QCursor.pos(), button_text("copied"), widget, widget.rect(), 1500)
+    except RuntimeError:
+        pass
 
 
 def button_text(button, lang: str | None = None) -> str:
@@ -347,9 +361,17 @@ def current_palette() -> dict:
     return out
 
 
-def _qss(p: dict) -> str:
-    from app.resources.theme import combo_arrow_qss  # açılır kutunun oku temaya uysun (Windows'un kabartmalı düğmesi değil)
+def _combo_arrow_qss(p: dict) -> str:
+    provider = _CFG["combo_arrow"]
+    if provider is None:
+        return ""
+    try:
+        return str(provider("QComboBox#mb_input", p["text_muted"]) or "")
+    except Exception:
+        return ""
 
+
+def _qss(p: dict) -> str:
     return f"""
         QDialog#mb_root {{ background: transparent; border: none; }}
         QWidget[mb="1"] {{ background: transparent; border: none; color: {p['text']}; }}
@@ -382,7 +404,7 @@ def _qss(p: dict) -> str:
             selection-background-color: {p['accent']}; selection-color: {p['on_accent_hi']};
         }}
         QComboBox#mb_input:focus, QComboBox#mb_input:on {{ border: 1px solid {p['accent']}; }}
-        {combo_arrow_qss("QComboBox#mb_input", p['text_muted'])}
+        {_combo_arrow_qss(p)}
         QComboBox#mb_input QAbstractItemView {{
             background-color: {p['raised']}; color: {p['text']}; border: 1px solid {p['edge']}; outline: none;
             selection-background-color: {p['accent']}; selection-color: {p['on_accent_hi']};
@@ -467,7 +489,7 @@ class _CloseButton(QAbstractButton):
     def __init__(self, pal: dict, tooltip: str, parent: QWidget | None = None):
         super().__init__(parent)
         self._pal = pal
-        self.setFixedSize(32, 26)
+        self.setFixedSize(34, 28)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setToolTip(tooltip)
@@ -684,10 +706,14 @@ class _TextBlock(QTextBrowser):
         menu = QMenu(self)
         copy = menu.addAction(button_text("copy"))
         copy.setEnabled(self.textCursor().hasSelection())
-        copy.triggered.connect(self.copy)
+        copy.triggered.connect(self._copy_with_feedback)
         select_all = menu.addAction(button_text("select_all"))
         select_all.triggered.connect(self.selectAll)
         menu.exec(event.globalPos())
+
+    def _copy_with_feedback(self) -> None:
+        self.copy()
+        flash_copied(self)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -1035,16 +1061,16 @@ class MessageBox(_ChromeDialog):
 
     def _ordered(self) -> list[QAbstractButton]:
         seq = {btn: i for i, btn in enumerate(self._buttons)}
-        return sorted(self._buttons, key=lambda b: (_ROLE_ORDER.get(self._meta[b]["role"], 9), seq[b]))
+        return sorted(self._buttons, key=lambda b: (_ROLE_ORDER.get(self._meta[b]["role"], 9), -seq[b]))
 
     def _effective_default(self):
         if self._default is not None and self._default in self._meta:
             return self._default
         ordered = self._ordered()
-        for btn in ordered:
+        for btn in reversed(ordered):  # ana düğme en sağdaki onaylayandır
             if self._meta[btn]["role"] in (_BR.AcceptRole, _BR.YesRole):
                 return btn
-        return ordered[0] if ordered else None
+        return ordered[-1] if ordered else None
 
     def _resolve_escape(self):
         """Esc/✕ hangi düğmeye karşılık gelir: açık atanan > İptal > Hayır > Kapat > tek Reject rolü > tek düğme."""
@@ -1114,6 +1140,7 @@ class MessageBox(_ChromeDialog):
         if event.matches(QKeySequence.StandardKey.Copy) and not any(b.textCursor().hasSelection() for b in self._blocks):
             parts = [self._title_text, self._text, self._info, self._detail]
             QApplication.clipboard().setText("\n\n".join(p for p in parts if p))
+            flash_copied(self)
             event.accept()
             return
         super().keyPressEvent(event)

@@ -9,6 +9,10 @@ import unittest
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if os.name == "nt":  # çevrim dışı Qt'de yazı tipi veritabanı yok: gerçek klasör verilmezse her harf 12 px kutu ölçülür
+    os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/ (_guard)
+import _guard  # noqa: E402,F401 — gerçek kayıt defterine yazan test başarısız olur
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from PyQt6.QtCore import QCoreApplication, Qt  # noqa: E402
@@ -58,7 +62,7 @@ class DialogTest(unittest.TestCase):
         labels = [w.text() for w in dialog.findChildren(type(dialog.size_label))]
         self.assertIn("Lumina Sürüm 1.2.3 Mevcut", labels)
         self.assertTrue(any("→ Yeni sürüm: 1.2.3" in text for text in labels))
-        self.assertEqual(dialog.size_label.text(), "İndirme boyutu: 11.92 MB")
+        self.assertEqual(dialog.size_label.text(), "İndirme boyutu: 11.9 MB")
         self.assertFalse(dialog.size_label.isHidden())
         self.assertEqual((dialog.later_btn.text(), dialog.update_btn.text()), ("Daha Sonra", "Şimdi Güncelle"))
         self.assertEqual(dialog.state, "idle")
@@ -66,7 +70,7 @@ class DialogTest(unittest.TestCase):
 
     def test_english(self):
         dialog = self.shown(self.make(size=2048, lang="en"))
-        self.assertEqual(dialog.size_label.text(), "Download size: 2.00 KB")
+        self.assertEqual(dialog.size_label.text(), "Download size: 2.0 KB")
         self.assertEqual((dialog.later_btn.text(), dialog.update_btn.text()), ("Later", "Update Now"))
         dialog.show_error("disk full")
         self.assertEqual(dialog.error_label.text(), "The update could not be completed: disk full")
@@ -77,7 +81,7 @@ class DialogTest(unittest.TestCase):
             self.assertTrue(self.shown(self.make(size=size)).size_label.isHidden())
 
     def test_size_above_four_gigabytes_is_shown_without_overflow(self):
-        self.assertEqual(self.make(size=5 * 1024**3).size_label.text(), "İndirme boyutu: 5.00 GB")
+        self.assertEqual(self.make(size=5 * 1024**3).size_label.text(), "İndirme boyutu: 5.0 GB")
 
     def test_long_notes_scroll_instead_of_growing_the_window(self):
         dialog = self.shown(self.make(notes=LONG_NOTES))
@@ -107,7 +111,7 @@ class DialogTest(unittest.TestCase):
         self.assertEqual(self.events, ["accepted"])
         dialog.update_download_progress(1024 * 1024, 4 * 1024 * 1024, 2.5)
         self.assertIn("(%25)", dialog.progress_label.text())
-        self.assertIn("2.50 MB/s", dialog.progress_label.text())
+        self.assertIn("2.5 MB/s", dialog.progress_label.text())
         self.assertEqual(dialog.progress_bar.value(), 25)
         dialog.update_download_progress(512, 0, 0.0)  # toplam bilinmiyor: belirsiz çubuk
         self.assertEqual(dialog.progress_bar.maximum(), 0)

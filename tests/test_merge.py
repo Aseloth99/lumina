@@ -5,12 +5,15 @@ Güvenlik özellikleri: yalnızca video yeniden adlandırılır, hedef ad doluys
 
 from __future__ import annotations
 
+import os
 import pathlib
 import shutil
 import sys
 import tempfile
 import unittest
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/ (_guard)
+import _guard  # noqa: E402,F401 — gerçek kayıt defterine yazan test başarısız olur
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from app.core.matcher import merge_live_photos_by_id  # noqa: E402

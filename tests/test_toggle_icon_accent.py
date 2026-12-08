@@ -8,12 +8,17 @@ from __future__ import annotations
 import os
 import pathlib
 import sys
+import tempfile
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if os.name == "nt":  # çevrim dışı Qt'de yazı tipi veritabanı yok: gerçek klasör verilmezse her harf 12 px kutu ölçülür
+    os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/ (_guard)
+import _guard  # noqa: E402,F401 — gerçek kayıt defterine yazan test başarısız olur
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from PyQt6.QtCore import QSize  # noqa: E402
+from PyQt6.QtCore import QSettings, QSize  # noqa: E402
 from PyQt6.QtGui import QColor  # noqa: E402
 from PyQt6.QtWidgets import QApplication, QPushButton  # noqa: E402
 
@@ -36,6 +41,10 @@ def _close(a: QColor, b: str, tol: int = 8) -> bool:
 class ToggleIconAccentTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
+        # Geçici INI: pencere ayar yazar (ör. chrome_side); gerçek kayıt defterine dokunulmaz (tests/_guard.py yakalar)
+        cls._ini = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        QSettings.setDefaultFormat(QSettings.Format.IniFormat)
+        QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, cls._ini.name)
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self) -> None:

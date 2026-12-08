@@ -17,7 +17,11 @@ import unittest
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if os.name == "nt":  # çevrim dışı Qt'de yazı tipi veritabanı yok: gerçek klasör verilmezse her harf 12 px kutu ölçülür
+    os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"))
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/ (_guard)
+import _guard  # noqa: E402,F401 — gerçek kayıt defterine yazan test başarısız olur
 sys.path.insert(0, str(ROOT))
 
 from PyQt6.QtCore import QSettings  # noqa: E402
@@ -232,7 +236,7 @@ class SortSettingMigrationTest(unittest.TestCase):
 
         stub = self._load()
         for lang, plain, active, fallback in (
-            ("tr", "Gezgin ile aynı", "Gezgin ile aynı (Tarih ↓)", "Gezgin ile aynı (Gezgin'de açık değil: Ad ↑)"),
+            ("tr", "Gezginle Aynı", "Gezginle Aynı (Tarih ↓)", "Gezginle Aynı (Gezgin'de açık değil: Ad ↑)"),
             ("en", "Same as File Explorer", "Same as File Explorer (Date ↓)",
              "Same as File Explorer (not open in Explorer: Name ↑)"),
         ):

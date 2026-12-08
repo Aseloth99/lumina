@@ -16,7 +16,11 @@ import unittest
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if os.name == "nt":  # çevrim dışı Qt'de yazı tipi veritabanı yok: gerçek klasör verilmezse her harf 12 px kutu ölçülür
+    os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"))
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/ (_guard)
+import _guard  # noqa: E402,F401 — gerçek kayıt defterine yazan test başarısız olur
 sys.path.insert(0, str(ROOT))
 
 from PyQt6.QtCore import QCoreApplication, QSettings, Qt  # noqa: E402
@@ -88,10 +92,39 @@ class ThemeTest(unittest.TestCase):
             for lang in ("tr", "en"):
                 self.assertNotEqual(t(spec["label_key"], lang), spec["label_key"], (lang, key))
 
-    def test_default_accent_is_blue_the_closest_to_the_old_sky_blue(self) -> None:
-        self.assertEqual(theme_mod.DEFAULT_ACCENT, "blue")
-        self.assertEqual(theme_mod.normalize_accent("nonsense"), "blue")
-        self.assertEqual(theme_mod.normalize_accent(None), "blue")
+    def test_default_accent_is_cyan_for_new_installs_only(self) -> None:
+        self.assertEqual(theme_mod.DEFAULT_ACCENT, "cyan")
+        self.assertEqual(theme_mod.LEGACY_DEFAULT_ACCENT, "blue")
+        self.assertEqual(theme_mod.normalize_accent("nonsense"), "cyan")
+        self.assertEqual(theme_mod.normalize_accent(None), "cyan")
+
+        class Store(dict):
+            def value(self, key, default=None):
+                return self.get(key, default)
+
+            def setValue(self, key, value):  # noqa: N802
+                self[key] = value
+
+            def allKeys(self):  # noqa: N802
+                return list(self)
+
+        fresh = Store()
+        self.assertEqual(theme_mod.initial_accent(fresh), "cyan", "hiç ayarı olmayan (yeni) kurulum")
+        self.assertEqual(fresh["accent"], "cyan", "karar kaydedilir")
+        old = Store(theme="dark", lang="tr")
+        self.assertEqual(theme_mod.initial_accent(old), "blue", "renk seçmemiş eski kurulum gördüğü maviyi korur")
+        self.assertEqual(old["accent"], "blue")
+        self.assertEqual(theme_mod.initial_accent(old), "blue", "ikinci açılışta da aynı")
+        for stored in ("violet", "blue", "cyan", "orange"):
+            chosen = Store(accent=stored)
+            self.assertEqual(theme_mod.initial_accent(chosen), stored)
+            self.assertEqual(chosen, {"accent": stored}, "kayıtlı seçime dokunulmaz")
+
+        class Broken:
+            def value(self, *_a):
+                raise OSError("okunamadı")
+
+        self.assertEqual(theme_mod.initial_accent(Broken()), "cyan")
 
     def test_surfaces_are_neutral_gray_and_match_the_mediacompressor_palette(self) -> None:
         self.assertEqual(
@@ -246,9 +279,12 @@ class WindowTest(_SettingsCase):
         finally:
             self.win.set_accent("blue")
 
-    def test_unknown_accent_in_settings_falls_back_to_blue(self) -> None:
-        self.win.set_accent("nonsense")
-        self.assertEqual(self.win.accent, "blue")
+    def test_unknown_accent_in_settings_falls_back_to_the_default(self) -> None:
+        try:
+            self.win.set_accent("nonsense")
+            self.assertEqual(self.win.accent, theme_mod.DEFAULT_ACCENT)
+        finally:
+            self.win.set_accent("blue")
 
     def test_color_dots_in_settings_follow_the_window(self) -> None:
         from app.ui.settings_dialog import SettingsDialog
@@ -256,7 +292,12 @@ class WindowTest(_SettingsCase):
         dlg = SettingsDialog(self.win)
         self.addCleanup(dlg.deleteLater)
         self.assertEqual(list(dlg.accent_buttons), list(theme_mod.ACCENTS))
-        self.assertTrue(dlg.accent_buttons["blue"].isChecked())
+        self.assertTrue(dlg.accent_buttons[self.win.accent].isChecked())
+        dlg.show()
+        pump(40)
+        self.addCleanup(dlg.close)
+        for key, dot in dlg.accent_buttons.items():
+            self.assertEqual((dot.width(), dot.height()), (28, 28), f"{key}: renk noktası 28 px (dört uygulamada aynı)")
         dlg.accent_buttons["violet"].click()
         try:
             self.assertEqual(self.win.accent, "violet")
@@ -533,7 +574,7 @@ class TrayConsistencyTest(_SettingsCase):
     def test_skeleton_order(self) -> None:
         tray = self._tray(self._Win())
         rows = ["-" if a.isSeparator() else a.text() for a in tray.menu.actions() if a.isVisible()]
-        self.assertEqual(rows, ["Gizle", "Ayarlar", "Tema", "Dil", "-", "Dosya Aç…", "-", "Çıkış"])
+        self.assertEqual(rows, ["Gizle", "Ayarlar", "Tema", "Dil", "Dosya Aç…", "Çıkış"], "tepsi menüsünde ayırıcı yok")
         self.assertEqual([a.text().replace("✓", "").strip() for a in tray.theme_menu.actions()], ["Sistem", "Koyu", "Açık"])
         self.assertNotIn("Pencereyi", " ".join(rows))
 
@@ -759,6 +800,200 @@ class SharedLookTest(_SettingsCase):
                 rule = _strict_rule(dlg, selector)
                 self.assertIn("font-size: 13px;", rule, selector)
                 self.assertIn("font-weight: 600;", rule, selector)
+
+
+class SharedLookWindowButtonsTest(_SettingsCase):
+    """Başlık düğmeleri beş uygulamada aynı (6 Aralık 2026): 34x28 kutu, 16 px çizim simgesi, köşe 6 px; KAPAT bir
+    yazı karakteri değil çizimdir (`close_glyph_icon`), üzerine gelince kırmızı zeminde beyaz olur. Ayrıntılar
+    panelinin kendi kapat düğmesi 30x30 kalır."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        from app.ui.main_window import MainWindow
+
+        cls.win = MainWindow()
+        cls.win.show()
+        pump(40)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.win.close()
+        cls.win.deleteLater()
+        QCoreApplication.sendPostedEvents(None, 0)
+        super().tearDownClass()
+
+    @staticmethod
+    def _image(icon: QIcon):
+        from PyQt6.QtCore import QSize
+
+        return icon.pixmap(QSize(32, 32)).toImage()
+
+    def test_fresh_settings_open_in_cyan(self) -> None:
+        from app.core.settings_store import make_settings
+
+        self.assertEqual(self.win.accent, "cyan", "geçici (boş) ayarlarla açılan pencere = yeni kurulum")
+        self.assertEqual(make_settings().value("accent"), "cyan")
+
+    def test_main_window_buttons_are_34_by_28_with_16_px_icons(self) -> None:
+        for name in ("btn_min", "btn_max", "btn_close", "btn_settings", "btn_gallery"):
+            btn = getattr(self.win, name)
+            self.assertEqual((btn.width(), btn.height()), (34, 28), name)
+            self.assertEqual((btn.iconSize().width(), btn.iconSize().height()), (16, 16), name)
+            self.assertEqual(btn.property("role"), "sys", name)
+        for name in ("dark", "light"):
+            main = theme_mod.build_stylesheet(name)
+            self.assertIn("border-radius: 6px;", _strict_rule(main, 'QPushButton[role="sys"]'))
+            self.assertIn("border-radius: 6px;", _strict_rule(main, 'QFrame#navBar QPushButton[role="sys"]'))
+
+    def test_close_is_a_drawn_glyph_not_a_text_character(self) -> None:
+        from app.ui.chrome_widgets import HoverGlyphButton
+        from app.ui.icons import close_glyph_icon
+
+        btn = self.win.btn_close
+        self.assertIsInstance(btn, HoverGlyphButton)
+        self.assertEqual(btn.text(), "", "✕ yazı karakteri yok")
+        self.assertFalse(btn.icon().isNull())
+        for name in ("dark", "light"):
+            self.win.theme = name
+            self.win.apply_theme()
+            self.assertTrue(self._image(btn._glyph_hover) == self._image(close_glyph_icon(QColor("#ffffff"))), name)
+            self.assertFalse(self._image(btn._glyph) == self._image(btn._glyph_hover), f"{name}: normal simge beyaz değil, temanın rengi")
+            self.assertTrue(self._image(btn.icon()) == self._image(btn._glyph), "fare üzerinde değilken normal simge")
+            self.assertNotRegex(theme_mod.build_stylesheet(name), r"QPushButton#closeBtn\s*\{[^}]*font", "yazı tipi kuralı kalmadı")
+            self.assertIn("background: #ef4444;", _strict_rule(theme_mod.build_stylesheet(name), "QPushButton#closeBtn:hover, QPushButton#detailsClose:hover"))
+
+    def test_minimize_and_close_have_tooltips_in_both_languages(self) -> None:
+        self.assertEqual((t("window_minimize", "tr"), t("window_close", "tr")), ("Küçült", "Kapat"))
+        self.assertEqual((t("window_minimize", "en"), t("window_close", "en")), ("Minimize", "Close"))
+        self.assertEqual(self.win.btn_min.toolTip(), t("window_minimize", self.win.lang))
+        self.assertEqual(self.win.btn_close.toolTip(), t("window_close", self.win.lang))
+        self.assertEqual(self.win.btn_close.accessibleName(), t("window_close", self.win.lang))
+
+    def test_dialog_title_buttons_are_34_by_28_and_the_details_close_stays_30(self) -> None:
+        from app.ui import chrome_dialog
+        from app.ui.settings_dialog import SettingsDialog
+        from app.ui.update_dialog import UpdateDialog
+
+        self.assertEqual(chrome_dialog.TITLE_BUTTON_SIZE, (34, 28))
+        for dlg in (SettingsDialog(self.win), UpdateDialog("2.0.0", "notlar", False, self.win, lang="tr")):
+            self.addCleanup(dlg.deleteLater)
+            close = dlg._cd_bar.close_btn
+            self.assertEqual((close.width(), close.height()), (34, 28), type(dlg).__name__)
+            if dlg._cd_max is not None:
+                self.assertEqual((dlg._cd_max.width(), dlg._cd_max.height()), (34, 28), type(dlg).__name__)
+        details = self.win.details.btn_close
+        self.assertEqual((details.width(), details.height()), (30, 30))
+        self.assertEqual((details.iconSize().width(), details.iconSize().height()), (14, 14))
+
+
+class SharedLookMenuTest(unittest.TestCase):
+    """Menü ve ipucu tek ölçü (MediaCompressor'ın stil sayfası referans): yükseltilmiş zemin, 1 px kenarlık, 6 px iç
+    boşluk, satır 8/28/8/16, köşe 6, 13 px yazı; ayırıcı kenarlık renginde."""
+
+    def test_menu_and_tooltip_follow_the_one_spec(self) -> None:
+        for name in ("dark", "light"):
+            pal = theme_mod.palette(name)
+            qss = theme_mod.build_stylesheet(name)
+            menu = _strict_rule(qss, "QMenu")
+            for decl in (f"background-color: {pal['raised']};", f"border: 1px solid {pal['border']};", "padding: 6px;"):
+                self.assertIn(decl, menu, name)
+            item = _strict_rule(qss, "QMenu::item")
+            for decl in ("padding: 8px 28px 8px 16px;", "border-radius: 6px;", "font-size: 13px;"):
+                self.assertIn(decl, item, name)
+            self.assertIn("padding-right: 6px;", _strict_rule(qss, "QMenu::icon"))
+            self.assertIn("width: 8px; height: 8px;", _strict_rule(qss, "QMenu::right-arrow"))
+            separator = _strict_rule(qss, "QMenu::separator")
+            for decl in ("height: 1px;", f"background: {pal['border']};", "margin: 4px 6px;"):
+                self.assertIn(decl, separator, name)
+            tip = _strict_rule(qss, "QToolTip")
+            for decl in (f"color: {pal['text']};", f"background-color: {pal['raised']};", f"border: 1px solid {pal['border']};",
+                         "padding: 6px 10px;"):
+                self.assertIn(decl, tip, name)
+
+    def test_settings_page_header_is_neutral_16_px_bold(self) -> None:
+        for name in ("dark", "light"):
+            pal = theme_mod.palette(name)
+            rule = _strict_rule(theme_mod.dialog_stylesheet(name), "QLabel#section_header")
+            for decl in (f"color: {pal['text']};", "font-size: 16px;", "font-weight: 700;"):
+                self.assertIn(decl, rule, name)
+        src = (ROOT / "app/ui/settings_dialog.py").read_text(encoding="utf-8")
+        self.assertIn('self.lbl_app.setObjectName("section_header")', src)
+        self.assertNotIn("font-size: 24px", src, "vurgu renginde 24 px'lik eski başlık kalmadı")
+
+
+class SharedTextsTest(unittest.TestCase):
+    """Beş uygulamada aynı metinler ve biçimler (6 Aralık 2026 tutarlılık planı, D bölümü)."""
+
+    def test_update_texts(self) -> None:
+        pairs = {
+            "update_status_failed": ("Güncelleme kontrol edilemedi", "Could not check for updates"),
+            "check_updates": ("Güncellemeleri Kontrol Et", "Check for Updates"),
+            "update_now": ("Şimdi Güncelle", "Update Now"),
+            "update_retry": ("Tekrar Dene", "Try Again"),
+            "update_notes": ("Sürüm Notları", "Release Notes"),
+            "update_silent_failed": ("Güncelleme kurulamadı", "The update could not be installed"),
+        }
+        for key, (tr, en) in pairs.items():
+            self.assertEqual((t(key, "tr"), t(key, "en")), (tr, en), key)
+        self.assertEqual(t("update_status_current", "tr").format("1.0.0"), "Güncel · v1.0.0")
+        self.assertEqual(t("update_status_current", "en").format("1.0.0"), "Up to date · v1.0.0")
+        self.assertEqual(t("update_available_heading", "tr").format("1.2.3"), "Lumina Sürüm 1.2.3 Mevcut")
+        self.assertEqual(t("update_available_heading", "en").format("1.2.3"), "Lumina Version 1.2.3 Available")
+
+    def test_other_shared_labels(self) -> None:
+        self.assertEqual(t("permanently_delete", "tr"), "Kalıcı Olarak Sil")
+        self.assertEqual(t("sort_explorer", "tr"), "Gezginle Aynı")
+        self.assertEqual(t("resume_restart", "en"), "Start Over")
+        self.assertEqual(t("accent_orange", "en"), "Amber")
+
+    def test_no_exclamation_mark_and_ellipsis_only_on_picker_or_progress_texts(self) -> None:
+        picker = {"copy_to", "move_to", "open_with", "subtitle_open", "merge_browse_folder", "crop"}
+        progress = {"checking_updates", "crop_saving", "loading", "merge_running", "update_downloading", "update_installing",
+                    "update_restarting"}
+        for lang, table in LOCALES.items():
+            for key, value in table.items():
+                self.assertNotIn("!", value, f"{lang}.{key}: hata ve bilgi metinlerinde ünlem yok")
+            dotted = {key for key, value in table.items() if value.rstrip().endswith("…")}
+            self.assertEqual(dotted, picker | progress, lang)
+            self.assertFalse(table["settings"].endswith("…"), "Ayarlar bir pencere açar; dosya/girdi sormaz")
+
+    def test_sizes_have_one_decimal(self) -> None:
+        from app.core.exif import _human_size
+        from app.ui.update_dialog import _format_bytes
+
+        self.assertEqual([_format_bytes(n) for n in (512, 2048, 12_500_000, 5 * 1024**3)], ["512 B", "2.0 KB", "11.9 MB", "5.0 GB"])
+        self.assertEqual(_human_size(3 * 1024 * 1024), "3.0 MB")
+
+    def test_dates_are_written_the_english_way_in_english(self) -> None:
+        from app.resources.locales import format_datetime
+
+        self.assertEqual(format_datetime("06.12.2026 14:05", "tr"), "06.12.2026 14:05")
+        self.assertEqual(format_datetime("06.12.2026 14:05", "en"), "Dec 6, 2026, 2:05 PM")
+        self.assertEqual(format_datetime("06.12.2026 00:05", "en"), "Dec 6, 2026, 12:05 AM")
+        self.assertEqual(format_datetime("tarih yok", "en"), "tarih yok", "tanınmayan metin olduğu gibi kalır")
+
+    def test_update_window_puts_the_primary_button_rightmost(self) -> None:
+        app = QApplication.instance() or QApplication([])
+        self.assertTrue(app)
+        from app.ui.update_dialog import UpdateDialog
+
+        dlg = UpdateDialog("2.0.0", "notlar", False, None, lang="tr")
+        self.addCleanup(dlg.deleteLater)
+        dlg.show()
+        dlg.cancel_btn.setVisible(True)
+        pump(40)
+        xs = [b.x() for b in (dlg.cancel_btn, dlg.later_btn, dlg.update_btn)]
+        self.assertEqual(xs, sorted(xs), "İptal / Daha Sonra solda, asıl düğme en sağda")
+        self.assertLess(xs[1], xs[2])
+        self.assertEqual(dlg.update_btn.property("class"), "primary")
+        dlg.close()
+        self.assertEqual((dlg.later_btn.text(), dlg.update_btn.text()), ("Daha Sonra", "Şimdi Güncelle"))
+
+    def test_exe_info_has_a_copyright_line_without_personal_details(self) -> None:
+        spec = (ROOT / "lumina.spec").read_text(encoding="utf-8")
+        self.assertIn("StringStruct('LegalCopyright', '(c) 2026 Lumina')", spec)
+        self.assertNotIn("@", spec.split("LegalCopyright", 1)[1].splitlines()[0], "e-posta yok")
 
 
 # ------------------------------------------------------------------------------------------------ saklama

@@ -332,7 +332,8 @@ class SettingsDialog(ChromeDialog):
             ring = pal["text"] if key == selected else color
             btn.setStyleSheet(
                 f"QPushButton {{ background-color: {color}; border-radius: 14px; border: 2px solid {ring}; padding: 0px; "
-                "min-width: 28px; max-width: 28px; min-height: 28px; max-height: 28px; }"
+                # Qt'de ölçü içerik kutusudur: 24 px + 2 px kenar x2 = 28 px'lik nokta (beş uygulamada aynı)
+                "min-width: 24px; max-width: 24px; min-height: 24px; max-height: 24px; }"
             )
             name = theme_mod.accent_label(key, self.main_win.lang)
             if key == theme_mod.DEFAULT_ACCENT:
@@ -565,6 +566,7 @@ class SettingsDialog(ChromeDialog):
         layout.setSpacing(10)
 
         self.lbl_app = QLabel("LUMINA", page)
+        self.lbl_app.setObjectName("section_header")  # nötr 16 px (= 12 pt) / 700: dört uygulamada aynı sayfa başlığı
         layout.addWidget(self.lbl_app)
 
         self.lbl_ver = QLabel(self._t("about_version_line").format(get_version()), page)
@@ -614,6 +616,8 @@ class SettingsDialog(ChromeDialog):
         # Yeni sürüm bekliyorsa durum satırının yerini "↑  Güncelle · vX" alır (FlexiKey/TransferTCP ile aynı): başlıktaki ↑
         # ile aynı güncelleme penceresini açar, tıklamak kendiliğinden kurmaz. Ayarlar açıkken teklif gelirse canlı görünür.
         self._shown_update_version = ""
+        self._update_failed = False  # sessiz güncelleme bu sürümde başarısız: durum satırı + "Tekrar Dene"
+        self._fail_line_shown = False
         self.btn_open_update = QPushButton(self.card_update)
         self.btn_open_update.setObjectName("action_btn_primary")
         self.btn_open_update.setFixedHeight(36)
@@ -630,6 +634,8 @@ class SettingsDialog(ChromeDialog):
             service.manual_result.connect(self._on_manual_update_result)
             pending = getattr(service, "_pending", None)
             if pending:  # sessiz denetim zaten yeni sürüm bulmuş
+                failure = getattr(service, "silent_failure", None)
+                self._update_failed = bool(callable(failure) and failure() is not None)
                 self.show_pending_update(str(pending.get("version", "")))
 
         from app.core.remote_notice import SITE_URL
@@ -668,26 +674,45 @@ class SettingsDialog(ChromeDialog):
         self.update_check.finish(kind, text)
 
     def show_pending_update(self, version: str) -> None:
-        """Yeni sürüm varsa "↑  Güncelle · vX" düğmesi durum metninin yerini alır; yoksa durum metni geri gelir."""
+        """Yeni sürüm varsa "↑  Güncelle · vX" düğmesi durum metninin yerini alır; yoksa durum metni geri gelir.
+        Sessiz güncelleme başarısız olduysa durum satırı "✕  Güncelleme kurulamadı" der ve düğme "Tekrar Dene" olur."""
         version = str(version or "")
         self._shown_update_version = version
+        failed = bool(version) and self._update_failed
         self.btn_open_update.setVisible(bool(version))
-        self.lbl_update_status.setVisible(not version)
-        if version:
+        self.lbl_update_status.setVisible(not version or failed)
+        if failed:
+            self.btn_open_update.setText(self._t("update_retry"))
+            self.btn_open_update.setToolTip(self._t("update_failed_tip"))
+            if not self.update_check.running:
+                self.update_check.finish("fail", self._t("update_silent_failed"))
+                self._fail_line_shown = True
+        elif version:
             self.btn_open_update.setText("↑  " + self._t("update_pill").format(version))
             self.btn_open_update.setToolTip(self._t("update_pill_tip").format(version))
+        if not failed and self._fail_line_shown:  # hata geçti: eski "kurulamadı" satırı kalmasın
+            self._fail_line_shown = False
+            self.lbl_update_status.setText("")
+            self.lbl_update_status.setStyleSheet("")
 
     def mark_update_available(self, available: bool = True, version: str = "") -> None:
         """Güncelleme hizmeti (`_sync_windows`) açık pencerelere teklifi bildirir: Ayarlar açıkken gelirse düğme canlı belirir."""
         self.show_pending_update(version if available else "")
 
+    def mark_update_failed(self, failed: bool = True) -> None:
+        """Güncelleme hizmeti sessiz güncellemenin başarısız olduğunu (ya da hatanın geçtiğini) bildirir."""
+        self._update_failed = bool(failed)
+        self.show_pending_update(self._shown_update_version)
+
     def _open_pending_update(self) -> None:
         """Ayarlar kapanır ve başlıktaki ↑ ile aynı güncelleme penceresi açılır: Ayarlar kalıcı (modal) olduğundan
-        üstünde açılan güncelleme penceresiyle ikisi birden açık kalmasın (FlexiKey ile aynı akış)."""
+        üstünde açılan güncelleme penceresiyle ikisi birden açık kalmasın (FlexiKey ile aynı akış). Düğme "Tekrar Dene"
+        ise pencere açılır açılmaz yeniden dener."""
         window = self.main_win
+        retry = self._update_failed
         self.close()
         if window is not None:
-            QTimer.singleShot(0, window._open_pending_update)
+            QTimer.singleShot(0, window._retry_failed_update if retry else window._open_pending_update)
 
     def _create_card(self, title: str, subtitle: str = "") -> QFrame:
         card = QFrame(self.body_host)
@@ -731,10 +756,6 @@ class SettingsDialog(ChromeDialog):
             self.btn_merge.setIcon(play_icon(18, QColor(pal["on_fill"])))
         if hasattr(self, "lbl_folder"):
             self.lbl_folder.setStyleSheet("font-weight: 600;")
-        if hasattr(self, "lbl_app"):
-            self.lbl_app.setStyleSheet(
-                f"font-size: 24px; font-weight: 800; color: {pal['accent_text']}; letter-spacing: 2px;"
-            )
         if hasattr(self, "lbl_ver"):
             self.lbl_ver.setStyleSheet(f"font-size: 13px; color: {pal['text_muted']}; font-weight: 500;")
         if hasattr(self, "lbl_desc"):

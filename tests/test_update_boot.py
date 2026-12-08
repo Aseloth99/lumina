@@ -11,10 +11,24 @@ import unittest
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if os.name == "nt":  # çevrim dışı Qt'de yazı tipi veritabanı yok: gerçek klasör verilmezse her harf 12 px kutu ölçülür
+    os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/ (_guard)
+import _guard  # noqa: E402,F401 — gerçek kayıt defterine yazan test başarısız olur
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from app.core import self_update as su  # noqa: E402
 from app.core import update_boot as boot  # noqa: E402
+
+
+def sandbox_local_appdata(case: unittest.TestCase, root: str) -> str:
+    """Eski sürümün saklandığı klasör (LOCALAPPDATA/Lumina/update) testte geçici klasördedir: gerçek profile yazılmaz."""
+    local = os.path.join(root, "yerel veri")
+    os.makedirs(local, exist_ok=True)
+    patcher = mock.patch.dict(os.environ, {"LOCALAPPDATA": local})
+    patcher.start()
+    case.addCleanup(patcher.stop)
+    return os.path.join(local, "Lumina", "update")
 
 
 class FlagsTest(unittest.TestCase):
@@ -59,6 +73,7 @@ class BeginTest(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.folder = os.path.join(self._tmp.name, "kullanıcı klasörü")
         os.makedirs(self.folder)
+        self.keep = sandbox_local_appdata(self, self._tmp.name)
         self.exe = os.path.join(self.folder, "Lumina.exe")
         self.write(self.exe, b"MZ-yeni")
         self.version = "1.0.1"
@@ -85,6 +100,55 @@ class BeginTest(unittest.TestCase):
         wait.assert_not_called()  # başlatıcı `--wait-pid`'i zaten işledi ve iletmedi
         self.assertEqual((state.guard, state.updated_from, state.show_window, state.rolled_back), ("normal", "1.0.0", True, False))
         self.assertEqual(state.launcher, self.exe)
+        self.assertFalse(os.path.exists(self.keep), "olağan açılış saklama klasörünü oluşturmaz")
+
+    # ---- B8: eski sürüm başlatıcının yanında değil, LOCALAPPDATA/Lumina/update içinde bekler
+    def test_keep_path_is_the_folder_self_update_creates(self):
+        self.assertFalse(os.path.exists(self.keep))
+        self.assertEqual(boot.keep_path(), self.keep)
+        self.assertEqual(su.keep_dir(), self.keep)
+        self.assertTrue(os.path.isdir(self.keep))
+        self.assertEqual(os.path.basename(os.path.dirname(self.keep)), "Lumina")
+        with mock.patch.dict(os.environ):
+            os.environ.pop("LOCALAPPDATA", None)
+            self.assertIsNone(boot.keep_path())
+            self.assertIsNone(su.keep_dir())
+
+    def test_the_previous_version_leaves_the_launchers_folder_on_the_first_start(self):
+        self.write(self.exe + ".old", b"MZ-eski")
+        state = boot.begin(["L.exe", "--updated", "1.0.0"])
+        self.assertEqual((state.guard, state.keep), ("probation", self.keep))
+        self.assertEqual(os.listdir(self.folder), ["Lumina.exe"], "kullanıcının klasöründe yalnızca Lumina.exe kalır")
+        self.assertEqual(self.read(os.path.join(self.keep, "previous.exe")), b"MZ-eski")
+        self.assertEqual(self.read(os.path.join(self.keep, "boot")), b"1")
+
+    def test_a_kept_previous_version_alone_is_an_update_trace(self):
+        os.makedirs(self.keep)
+        self.write(os.path.join(self.keep, "previous.exe"), b"MZ-eski")
+        self.write(os.path.join(self.keep, "boot"), b"1")
+        self.assertEqual(boot.begin(["L.exe"]).guard, "probation")
+        with mock.patch.object(su, "spawn") as spawn:
+            state = boot.begin(["L.exe"])
+        self.assertTrue(state.rolled_back, "saklanan eski sürüm oradan geri gelir")
+        self.assertEqual(self.read(self.exe), b"MZ-eski")
+        spawn.assert_called_once_with(self.exe, [])
+        self.assertEqual(su.skipped_version(self.exe, self.keep), self.version)
+
+    def test_a_skip_marker_next_to_the_launcher_moves_to_the_keep_folder(self):
+        with open(self.exe + ".skip", "w", encoding="utf-8") as f:
+            f.write("9.9.9")
+        state = boot.begin(["L.exe"])
+        self.assertEqual(state.guard, "normal")
+        self.assertEqual(os.listdir(self.folder), ["Lumina.exe"])
+        self.assertEqual(su.skipped_version(self.exe, boot.keep_path()), "9.9.9", "bozuk sürüm yine önerilmez")
+
+    def test_without_local_appdata_the_old_layout_still_works(self):
+        self.write(self.exe + ".old", b"MZ-eski")
+        with mock.patch.dict(os.environ), mock.patch.object(su, "spawn"):
+            os.environ.pop("LOCALAPPDATA", None)
+            guards = [boot.begin(["L.exe"]).guard for _ in range(3)]
+        self.assertEqual(guards, ["probation", "probation", "rolled_back"])
+        self.assertEqual(self.read(self.exe), b"MZ-eski")
 
     def test_started_without_the_launcher_there_is_nothing_to_guard(self):
         with mock.patch.object(boot, "launcher_path", return_value=None):
@@ -254,6 +318,59 @@ class ArmTest(unittest.TestCase):
         app.on_quit[0]()
         self.assertEqual(self.leftovers(), [".boot", ".new", ".old"])
 
+    # ---- B8: silinemeyen dosya dakikada bir yeniden denenir
+    def test_a_file_that_cannot_be_removed_yet_is_retried_every_minute(self):
+        app = _FakeApp()
+        boot.arm(app, self.state())
+        with mock.patch.object(su, "confirm_healthy", return_value=False) as confirm:
+            self.timers[0][1]()
+            self.assertEqual(confirm.call_count, 1)
+            self.assertEqual(self.timers[-1][0], boot.CONFIRM_RETRY_MS)
+            self.timers[-1][1]()
+            self.assertEqual(confirm.call_count, 2)
+            confirm.return_value = True
+            count = len(self.timers)
+            self.timers[-1][1]()
+            self.assertEqual(confirm.call_count, 3)
+            self.assertEqual(len(self.timers), count, "silinince yeniden deneme biter")
+
+    def test_the_retry_gives_up_after_thirty_tries(self):
+        app = _FakeApp()
+        boot.arm(app, self.state())
+        with mock.patch.object(su, "confirm_healthy", return_value=False) as confirm:
+            self.timers[0][1]()
+            for _ in range(100):
+                if len(self.timers) < 2:
+                    break
+                self.timers.pop()[1]()
+            self.assertEqual(confirm.call_count, boot.CONFIRM_TRIES)
+            self.assertEqual(boot.CONFIRM_TRIES, 30)
+
+    def test_a_retry_never_runs_once_this_process_installs_an_update(self):
+        app = _FakeApp()
+        boot.arm(app, self.state())
+        with mock.patch.object(su, "confirm_healthy", return_value=False) as confirm:
+            self.timers[0][1]()
+            self.in_flight.return_value = True
+            self.timers[-1][1]()
+            self.assertEqual(confirm.call_count, 1, "yeni güncellemenin kurtarma noktası silinmez")
+
+    def test_confirmation_cleans_the_keep_folder_too(self):
+        keep = os.path.join(self._tmp.name, "keep")
+        os.makedirs(keep)
+        for name in ("previous.exe", "boot"):
+            with open(os.path.join(keep, name), "wb") as f:
+                f.write(b"x")
+        with open(os.path.join(keep, "skip"), "w", encoding="utf-8") as f:
+            f.write("0.9.0")
+        app = _FakeApp()
+        state = self.state()
+        state.keep = keep
+        boot.arm(app, state)
+        app.on_quit[0]()
+        self.assertEqual(os.listdir(keep), ["skip"], "eski sürüm ve sayaç silinir; atlanan sürüm işareti kalır")
+        self.assertEqual(self.leftovers(), [])
+
     def test_the_timer_confirms_after_sixty_seconds(self):
         app = _FakeApp()
         boot.arm(app, self.state())
@@ -301,7 +418,10 @@ class CrashVersusUserCloseTest(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        self.exe = os.path.join(self._tmp.name, "Lumina.exe")
+        self.folder = os.path.join(self._tmp.name, "uygulama")
+        os.makedirs(self.folder)
+        self.exe = os.path.join(self.folder, "Lumina.exe")
+        self.keep = sandbox_local_appdata(self, self._tmp.name)
         for patcher in (
             mock.patch.object(boot, "launcher_path", return_value=pathlib.Path(self.exe)),
             mock.patch.object(boot, "get_version", return_value="1.0.1"),
@@ -329,7 +449,9 @@ class CrashVersusUserCloseTest(unittest.TestCase):
         self.assertEqual(guards, ["probation", "normal", "normal", "normal", "normal"])
         with open(self.exe, "rb") as f:
             self.assertEqual(f.read(), b"MZ-yeni")
-        self.assertIsNone(su.skipped_version(self.exe))
+        self.assertIsNone(su.skipped_version(self.exe, self.keep))
+        self.assertEqual(os.listdir(self.folder), ["Lumina.exe"])
+        self.assertEqual(os.listdir(self.keep), [], "eski sürüm ve sayaç temiz çıkışta silindi")
 
     def test_a_version_that_dies_at_startup_is_rolled_back_on_the_third_start(self):
         guards = [boot.begin(["L.exe"]).guard for _ in range(3)]  # hiçbiri aboutToQuit'e varamadı (çöktü)
@@ -353,10 +475,11 @@ class CrashVersusUserCloseTest(unittest.TestCase):
         self.assertTrue(os.path.exists(self.exe + ".bad"))
         timers[0][1]()
         self.assertFalse(os.path.exists(self.exe + ".bad"), "139 MB'lık bozuk kopya sağlıklı süre sonunda silindi")
-        self.assertEqual(su.skipped_version(self.exe), "1.0.1", "bozuk sürüm bir daha önerilmez")
+        self.assertEqual(su.skipped_version(self.exe, self.keep), "1.0.1", "bozuk sürüm bir daha önerilmez")
         with open(self.exe, "rb") as f:
             self.assertEqual(f.read(), b"MZ-eski")
-        self.assertEqual(sorted(os.listdir(os.path.dirname(self.exe))), ["Lumina.exe", "Lumina.exe.skip"])
+        self.assertEqual(os.listdir(self.folder), ["Lumina.exe"], "işaret de saklama klasörüne taşındı")
+        self.assertEqual(os.listdir(self.keep), ["skip"])
 
     def test_one_crash_then_a_good_run_keeps_the_new_version(self):
         self.assertEqual(boot.begin(["L.exe"]).guard, "probation")  # çöktü

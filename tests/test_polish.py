@@ -18,7 +18,11 @@ import unittest
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if os.name == "nt":  # çevrim dışı Qt'de yazı tipi veritabanı yok: gerçek klasör verilmezse her harf 12 px kutu ölçülür
+    os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"))
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/ (_guard)
+import _guard  # noqa: E402,F401 — gerçek kayıt defterine yazan test başarısız olur
 sys.path.insert(0, str(ROOT))
 
 from PyQt6.QtCore import QEvent, QMimeData, QPoint, QPointF, QSettings, Qt, QTimer, QUrl  # noqa: E402
@@ -103,7 +107,14 @@ class ComboArrowThemeTest(_Base):
             s = img.width() // 12  # 12x12 kutu, 4x çizim (dört uygulamada aynı ok)
             self.assertEqual(img.pixelColor(6 * s, 8 * s - 1).name(), QColor(pal["text_muted"]).name())
             self.assertEqual(img.pixelColor(2, 2).alpha(), 0)
-        self.assertIn("QComboBox#mb_input::down-arrow", message_box._qss(message_box.current_palette()))
+        # Kutunun oku artık uygulamanın temasından gelir (`configure(combo_arrow_provider=...)`, app/ui/dialogs.py bağlar)
+        from app.ui.dialogs import configure_dialogs
+
+        configure_dialogs()
+        box_qss = message_box._qss(message_box.current_palette())
+        self.assertIn("QComboBox#mb_input::down-arrow", box_qss)
+        self.assertIn("QComboBox#mb_input::drop-down", box_qss)
+        self.assertIn("lumina_chev_", box_qss, "dört uygulamada aynı chevron, Lumina'nın renginde")
 
 
 class WindowFaderTest(_Base):

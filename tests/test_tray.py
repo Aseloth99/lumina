@@ -20,7 +20,11 @@ import unittest
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if os.name == "nt":  # çevrim dışı Qt'de yazı tipi veritabanı yok: gerçek klasör verilmezse her harf 12 px kutu ölçülür
+    os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"))
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/ (_guard)
+import _guard  # noqa: E402,F401 — gerçek kayıt defterine yazan test başarısız olur
 sys.path.insert(0, str(ROOT))
 
 from PyQt6.QtCore import QCoreApplication, QSettings, Qt  # noqa: E402
@@ -322,7 +326,7 @@ class ControllerOwnershipTest(_Base):
 class MenuTest(_Base):
     def test_menu_items_and_order_in_turkish(self) -> None:
         tray = self.started()
-        self.assertEqual(layout(tray.menu), ["Gizle", "Ayarlar", "Tema", "Dil", "-", "Dosya Aç…", "-", "Çıkış"])
+        self.assertEqual(layout(tray.menu), ["Gizle", "Ayarlar", "Tema", "Dil", "Dosya Aç…", "Çıkış"])
         self.assertEqual([plain(a.text()) for a in tray.theme_menu.actions()], ["Sistem", "Koyu", "Açık"])
         languages = [plain(a.text()) for a in tray.lang_menu.actions()]
         self.assertTrue(languages[0].startswith("Otomatik") or "Auto" in languages[0], languages)
@@ -332,7 +336,7 @@ class MenuTest(_Base):
 
     def test_menu_items_in_english(self) -> None:
         tray = self.started(windows=[FakeWindow(lang="en", lang_choice="en")])
-        self.assertEqual(layout(tray.menu), ["Hide", "Settings", "Theme", "Language", "-", "Open File…", "-", "Exit"])
+        self.assertEqual(layout(tray.menu), ["Hide", "Settings", "Theme", "Language", "Open File…", "Exit"])
         self.assertEqual([plain(a.text()) for a in tray.theme_menu.actions()], ["System", "Dark", "Light"])
 
     def test_every_row_has_an_icon_and_a_label(self) -> None:
@@ -350,29 +354,27 @@ class MenuTest(_Base):
     def test_update_row_is_hidden_without_a_pending_update(self) -> None:
         tray = self.started()
         self.assertFalse(tray.update_action.isVisible())
-        self.assertFalse(tray.update_separator.isVisible())
         self.assertNotIn("Güncelle", " ".join(layout(tray.menu)))
 
     def test_update_row_is_the_bold_first_row_with_the_version_and_follows_the_service_state(self) -> None:
         tray = self.started(version="2.5.0")
         self.assertEqual(
             layout(tray.menu),
-            ["Güncelle · v2.5.0", "-", "Gizle", "Ayarlar", "Tema", "Dil", "-", "Dosya Aç…", "-", "Çıkış"],
+            ["Güncelle · v2.5.0", "Gizle", "Ayarlar", "Tema", "Dil", "Dosya Aç…", "Çıkış"],
         )
         self.assertIs(tray.menu.actions()[0], tray.update_action, "en üstte")
         self.assertTrue(tray.update_action.font().bold())
         self.assertIs(tray.menu.defaultAction(), tray.update_action, "stil sayfası kalınlığı :default durumundan verir")
         self.assertFalse(tray.update_action.icon().isNull())
-        self.assertTrue(tray.update_separator.isSeparator())
+        self.assertFalse(any(a.isSeparator() for a in tray.menu.actions()), "tepsi menüsünde ayırıcı yok (beş uygulamada aynı)")
         # Güncelleme sonradan geldi/gitti: menü açılırken (aboutToShow) satır güncel duruma gelir.
         tray.version_holder[0] = ""
         tray.menu.aboutToShow.emit()
         self.assertFalse(tray.update_action.isVisible())
-        self.assertFalse(tray.update_separator.isVisible())
         tray.version_holder[0] = "3.0.1"
         tray.menu.aboutToShow.emit()
         self.assertEqual(tray.update_action.text(), "Güncelle · v3.0.1")
-        self.assertTrue(tray.update_separator.isVisible())
+        self.assertTrue(tray.update_action.isVisible())
 
     def test_update_row_is_correct_in_a_menu_that_is_built_later_or_rebuilt(self) -> None:
         version = ["1.2.3"]
@@ -380,7 +382,7 @@ class MenuTest(_Base):
         old_menu = tray.menu
         tray.rebuild_menu()
         self.assertIsNot(tray.menu, old_menu)
-        self.assertEqual(layout(tray.menu)[:2], ["Güncelle · v1.2.3", "-"])
+        self.assertEqual(layout(tray.menu)[:2], ["Güncelle · v1.2.3", "Gizle"])
         self.assertIs(tray.tray.contextMenu(), tray.menu, "tepsi yeni menüyü kullanır")
         version[0] = ""
         tray.rebuild_menu()
@@ -395,7 +397,7 @@ class MenuTest(_Base):
         self.assertEqual(tray.update_action.text(), "Güncelle · v2.5.0")
         tray.set_language("en")
         self.assertEqual(tray.update_action.text(), "Update · v2.5.0")
-        self.assertEqual(layout(tray.menu)[2:4], ["Hide", "Settings"])
+        self.assertEqual(layout(tray.menu)[1:3], ["Hide", "Settings"])
 
     def test_update_row_opens_the_same_dialog_as_the_title_bar_button(self) -> None:
         opened: list[int] = []
@@ -466,7 +468,7 @@ class MenuTest(_Base):
         win.theme = "light"
         win.lang_choice, win.lang = "en", "en"  # pencere menüsünden/ayarlardan değişti
         tray.menu.aboutToShow.emit()
-        self.assertEqual(layout(tray.menu), ["Hide", "Settings", "Theme", "Language", "-", "Open File…", "-", "Exit"])
+        self.assertEqual(layout(tray.menu), ["Hide", "Settings", "Theme", "Language", "Open File…", "Exit"])
         self.assertEqual([plain(x.text()) for x in tray.theme_menu.actions() if x.isChecked()], ["Light"])
         checked_langs = [plain(x.text()) for x in tray.lang_menu.actions() if x.isChecked()]
         self.assertEqual(len(checked_langs), 1)
@@ -600,7 +602,7 @@ class RealWindowTest(_Base):
         self.assertEqual(win.theme, "dark")
         tray._lang_actions["en"].trigger()
         self.assertEqual((win.lang_choice, win.lang), ("en", "en"))
-        self.assertEqual(layout(tray.menu), ["Hide", "Settings", "Theme", "Language", "-", "Open File…", "-", "Exit"])
+        self.assertEqual(layout(tray.menu), ["Hide", "Settings", "Theme", "Language", "Open File…", "Exit"])
         tray._lang_actions["tr"].trigger()
         self.assertEqual(win.lang, "tr")
         self.assertEqual(layout(tray.menu)[0], "Gizle")

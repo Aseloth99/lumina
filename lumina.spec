@@ -62,6 +62,7 @@ _version_file.write_text(
       StringStruct('FileDescription', 'Lumina'),
       StringStruct('FileVersion', '{_ver_str}'),
       StringStruct('InternalName', 'Lumina'),
+      StringStruct('LegalCopyright', '(c) 2026 Lumina'),
       StringStruct('OriginalFilename', 'Lumina.exe'),
       StringStruct('ProductName', 'Lumina'),
       StringStruct('ProductVersion', '{_ver_str}')])]),

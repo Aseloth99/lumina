@@ -35,6 +35,7 @@ from .message_box import (  # noqa: PLC2701 (ortak modülün çerçeve parçalar
 )
 
 _EDGE = Qt.Edge
+TITLE_BUTTON_SIZE = (34, 28)  # ana pencerenin başlık düğmeleriyle aynı (dört uygulamada ortak ölçü; köşe 6 px)
 
 
 def _dialog_qss(p: dict) -> str:
@@ -62,7 +63,7 @@ class _MaxButton(QAbstractButton):
         super().__init__(parent)
         self._pal = pal
         self._maximized = False
-        self.setFixedSize(32, 26)
+        self.setFixedSize(*TITLE_BUTTON_SIZE)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         _plain(self, "mb_max")
@@ -166,6 +167,7 @@ class ChromeDialog(_ChromeDialog):
         # ✕ = işletim sistemi çerçevesindeki X gibi close(): closeEvent temizlikleri çalışır, QDialog.closeEvent reject()'i çağırır
         bar.close_btn.clicked.disconnect()
         bar.close_btn.clicked.connect(lambda _checked=False: self.close())
+        bar.close_btn.setFixedSize(*TITLE_BUTTON_SIZE)  # ortak kutunun düğmesi 32x26 kurulur; pencerelerde 34x28
         self._cd_bar = bar
         self._cd_max = None
         if self._cd_resizable:

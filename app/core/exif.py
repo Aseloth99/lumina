@@ -229,9 +229,11 @@ def _fill_video(out: dict[str, str], path: Path) -> None:
 
 
 def _human_size(nbytes: int) -> str:
-    """1 MB üstü eskisi gibi ("2.35 MB"); küçük dosyalar (simge, SVG) "0.00 MB" yerine KB/bayt gösterir."""
+    """Tek ondalık (beş uygulamada aynı): "2.4 MB"; küçük dosyalar (simge, SVG) KB/bayt gösterir."""
+    if nbytes >= 1024 * 1024 * 1024:
+        return f"{nbytes / (1024 * 1024 * 1024):.1f} GB"
     if nbytes >= 1024 * 1024:
-        return f"{nbytes / (1024 * 1024):.2f} MB"
+        return f"{nbytes / (1024 * 1024):.1f} MB"
     if nbytes >= 1024:
         return f"{nbytes / 1024:.1f} KB"
     return f"{nbytes} B"

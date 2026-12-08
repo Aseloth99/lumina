@@ -29,7 +29,7 @@ LOCALES = {
         "light": "Açık",
         "system": "Sistem",
         "info": "Ayrıntılar",
-        "file_info": "Dosya: {}\nBoyut: {:.2f} MB\nÇözünürlük: {}×{}\nHareket: {}",
+        "file_info": "Dosya: {}\nBoyut: {:.1f} MB\nÇözünürlük: {}×{}\nHareket: {}",
         "yes": "Var",
         "no": "Yok",
         "prev": "Önceki",
@@ -51,7 +51,7 @@ LOCALES = {
         "view": "Görünüm",
         "print": "Yazdır",
         "delete": "Geri Dönüşüm Kutusuna Taşı",
-        "permanently_delete": "Kalıcı olarak sil",
+        "permanently_delete": "Kalıcı Olarak Sil",
         "delete_perm_title": "Kalıcı Olarak Sil",
         "delete_perm_confirm": "'{}' dosyasını kalıcı olarak silmek istediğinizden emin misiniz?\nBu işlem geri alınamaz.",
         "undo": "Geri Al",
@@ -71,7 +71,7 @@ LOCALES = {
         "sort_date_desc": "Tarihe Göre (Yeniden Eskiye)",
         "sort_name_asc": "İsme Göre (A'dan Z'ye)",
         "sort_name_desc": "İsme Göre (Z'den A'ya)",
-        "sort_explorer": "Gezgin ile aynı",
+        "sort_explorer": "Gezginle Aynı",
         "sort_explorer_active": "{name} ({order})",
         "sort_explorer_fallback": "{name} (Gezgin'de açık değil: {order})",
         "sort_explorer_tip": "Klasör Dosya Gezgini'nde açıksa onun sırası izlenir (ad ya da tarih). Açık değilse aşağıda son seçilen sıra kullanılır.",
@@ -164,12 +164,16 @@ LOCALES = {
         "update_button_name": "Güncelle",
         "window_maximize": "Ekranı Kapla",
         "window_restore": "Geri Yükle",
+        "window_minimize": "Küçült",
+        "window_close": "Kapat",
         "tray_update_now": "Güncelle · v{version}",
         "tray_show": "Göster",
         "tray_quit": "Çıkış",
         "update_new_version": "Yeni sürüm: v{}",
         "update_status_current": "Güncel · v{}",
-        "update_status_failed": "Denetlenemedi",
+        "update_status_failed": "Güncelleme kontrol edilemedi",
+        "update_silent_failed": "Güncelleme kurulamadı",
+        "update_failed_tip": "Güncelleme kurulamadı; ayrıntılar ve yeniden denemek için tıklayın",
         "auto_update_install": "Güncellemeleri Otomatik Kur",
         "auto_update_install_tip": "Yeni sürüm bulunduğunda arka planda indirilir ve uygulama kullanılmıyorken kurulur.",
         "update_check_title": "Güncelleme Kontrolü",
@@ -380,7 +384,7 @@ LOCALES = {
         "light": "Light",
         "system": "System",
         "info": "Details",
-        "file_info": "File: {}\nSize: {:.2f} MB\nResolution: {}×{}\nMotion: {}",
+        "file_info": "File: {}\nSize: {:.1f} MB\nResolution: {}×{}\nMotion: {}",
         "yes": "Yes",
         "no": "No",
         "prev": "Previous",
@@ -457,7 +461,7 @@ LOCALES = {
         "audio_now": "Audio: {}",
         "subtitle_now": "Subtitles: {}",
         "resume_from": "Resuming from {}",
-        "resume_restart": "Start over",
+        "resume_restart": "Start Over",
         "resume_setting": "Resume Videos Where I Left Off",
         "resume_setting_desc": "Remembers the last position of videos longer than 3 minutes.",
         "save_frame": "Save Frame as PNG",
@@ -515,12 +519,16 @@ LOCALES = {
         "update_button_name": "Update",
         "window_maximize": "Maximize",
         "window_restore": "Restore Down",
+        "window_minimize": "Minimize",
+        "window_close": "Close",
         "tray_update_now": "Update · v{version}",
         "tray_show": "Show",
         "tray_quit": "Exit",
         "update_new_version": "New version: v{}",
         "update_status_current": "Up to date · v{}",
-        "update_status_failed": "Could not check",
+        "update_status_failed": "Could not check for updates",
+        "update_silent_failed": "The update could not be installed",
+        "update_failed_tip": "The update could not be installed; click for details and to try again",
         "auto_update_install": "Install Updates Automatically",
         "auto_update_install_tip": "New versions are downloaded in the background and installed while the app is not in use.",
         "update_check_title": "Update Check",
@@ -529,7 +537,7 @@ LOCALES = {
         "update_network": "Could not check for updates.\nPlease check your internet connection.",
         "update_error": "An error occurred while checking for updates:\n{}",
         "update_available_title": "Update Available",
-        "update_available_heading": "Lumina Version {} is Available",
+        "update_available_heading": "Lumina Version {} Available",
         "update_version_line": "Current version: {} → New version: {}",
         "update_notes": "Release Notes",
         "update_available_plain": "An update is available.",
@@ -639,7 +647,7 @@ LOCALES = {
         "accent_indigo": "Indigo",
         "accent_violet": "Violet",
         "accent_rose": "Rose",
-        "accent_orange": "Orange",
+        "accent_orange": "Amber",
         "accent_red": "Red",
         "accent_green": "Green",
         "accent_yellow": "Yellow",
@@ -945,6 +953,24 @@ def t(key: str, lang: str | None = None) -> str:
     table = LOCALES.get(active) or LOCALES[FALLBACK_LANGUAGE]
     return table.get(key, LOCALES[FALLBACK_LANGUAGE].get(key, key))
 
+
+
+_EN_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+_CORE_DATE = re.compile(r"^(\d{2})\.(\d{2})\.(\d{4}) (\d{2}):(\d{2})$")
+
+
+def format_datetime(text: str, lang: str | None = None) -> str:
+    """Çekirdeğin ürettiği tarih metni ("06.12.2026 14:05", gün önce) gösterilirken dile uyar: İngilizcede
+    "Dec 6, 2026, 2:05 PM". Türkçede ve tanınmayan metinde (ör. ham EXIF değeri) olduğu gibi döner."""
+    if not text or get_active_language(lang) != "en":
+        return text
+    match = _CORE_DATE.match(text.strip())
+    if not match:
+        return text
+    day, month, year, hour, minute = (int(part) for part in match.groups())
+    if not 1 <= month <= 12:
+        return text
+    return f"{_EN_MONTHS[month - 1]} {day}, {year}, {hour % 12 or 12}:{minute:02d} {'AM' if hour < 12 else 'PM'}"
 
 
 # Oynatıcı ve görüntü yükleyicinin ürettiği (Türkçe) kullanıcıya dönük hata metinleri. Çekirdek metni
