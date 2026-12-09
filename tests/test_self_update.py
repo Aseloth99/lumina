@@ -352,6 +352,41 @@ class SelfUpdateTests(unittest.TestCase):
         self.assertFalse(os.path.exists(self.exe + ".old") or os.path.exists(self.exe + ".boot"))
         self.assertEqual(su.startup_guard(self.exe, "1.0.0"), su.Guard.NORMAL, "geri gelen sürüm normal çalışır")
 
+    def test_a_second_window_opened_while_the_first_runs_is_not_a_crash(self):
+        """Lumina her dosya için ayrı süreç açar: güncellemeden sonraki ilk dakikada (ilk pencere açıkken) art arda açılan
+        fotoğraflar sağlam sürümü geri aldırmamalı. Çalışan önceki süreç sayılmaz; ölen (çöken) süreç sayılır."""
+        with open(self.exe + ".old", "wb") as f:
+            f.write(b"MZ-previous")
+        boot = self.exe + ".boot"
+        running = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        try:
+            with open(boot, "w", encoding="utf-8") as f:
+                f.write(f"1 {running.pid}")
+            for _ in range(3):
+                self.assertEqual(su.startup_guard(self.exe, "2.0.0"), su.Guard.PROBATION)
+                with open(boot, "w", encoding="utf-8") as f:  # her yeni pencere kendi pid'ini yazar; o da çalışıyor
+                    f.write(f"1 {running.pid}")
+            self.assertTrue(os.path.exists(self.exe + ".old"), "geri alınmadı")
+            self.assertTrue(self.read(self.exe).endswith(b"-old"), "yeni sürüm yerinde kaldı")
+        finally:
+            running.kill(); running.wait()
+        # Aynı pid artık ölü: önceki açılış çöktü sayılır.
+        self.assertEqual(su.startup_guard(self.exe, "2.0.0"), su.Guard.PROBATION)
+        with open(boot, encoding="utf-8") as f:
+            self.assertEqual(f.read().split(), ["2", str(os.getpid())])
+        self.assertEqual(su.startup_guard(self.exe, "2.0.0"), su.Guard.ROLLED_BACK, "art arda iki çökme yine geri alır")
+
+    def test_the_boot_counter_reads_the_old_count_only_format(self):
+        boot = self.exe + ".boot"
+        for text, expected in (("1", (1, 0)), ("2 1234", (2, 1234)), ("", (0, 0)), ("bozuk", (0, 0)), ("1 x", (1, 0))):
+            with open(boot, "w", encoding="utf-8") as f:
+                f.write(text)
+            self.assertEqual(su._read_boot(boot), expected, text)
+        os.remove(boot)
+        self.assertEqual(su._read_boot(boot), (0, 0))
+        self.assertFalse(su._same_app_alive(os.getpid()), "kendisi sayılmaz")
+        self.assertFalse(su._same_app_alive(0))
+
     def test_healthy_version_cleans_up(self):
         for s in (".old", ".boot", ".bad", ".new"):
             with open(self.exe + s, "wb") as f:

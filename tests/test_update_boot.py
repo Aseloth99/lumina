@@ -120,7 +120,7 @@ class BeginTest(unittest.TestCase):
         self.assertEqual((state.guard, state.keep), ("probation", self.keep))
         self.assertEqual(os.listdir(self.folder), ["Lumina.exe"], "kullanıcının klasöründe yalnızca Lumina.exe kalır")
         self.assertEqual(self.read(os.path.join(self.keep, "previous.exe")), b"MZ-eski")
-        self.assertEqual(self.read(os.path.join(self.keep, "boot")), b"1")
+        self.assertEqual(self.read(os.path.join(self.keep, "boot")).split(), [b"1", str(os.getpid()).encode()])
 
     def test_a_kept_previous_version_alone_is_an_update_trace(self):
         os.makedirs(self.keep)

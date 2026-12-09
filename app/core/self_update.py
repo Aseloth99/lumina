@@ -342,9 +342,57 @@ def _move_out(exe: str, keep: str) -> None:
                 pass
 
 
+def _read_boot(boot: str) -> tuple[int, int]:
+    """Açılış sayacı: (sayı, son açılan sürecin pid'i). Eski biçim yalnızca sayıdır (pid 0)."""
+    try:
+        with open(boot, "r", encoding="utf-8") as handle:
+            parts = handle.read().split()
+    except OSError:
+        return 0, 0
+    try:
+        count = int(parts[0]) if parts else 0
+    except ValueError:
+        return 0, 0
+    pid = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
+    return count, pid
+
+
+def _same_app_alive(pid: int) -> bool:
+    """`pid` hâlâ çalışan BAŞKA bir Lumina süreci mi (aynı exe adı). Lumina her dosya için ayrı süreç açar: deneme
+    sürecindeki ilk pencere açıkken açılan ikinci pencere bir çökme denemesi değildir."""
+    if pid <= 0 or pid == os.getpid() or os.name != "nt":
+        return False
+    import ctypes
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                                    ctypes.POINTER(wintypes.DWORD)]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return False
+    try:
+        code = wintypes.DWORD()
+        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) or code.value != 259:  # STILL_ACTIVE
+            return False
+        buf = ctypes.create_unicode_buffer(32768)
+        size = wintypes.DWORD(len(buf))
+        if not kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+            return False
+        return os.path.normcase(os.path.basename(buf.value)) == os.path.normcase(os.path.basename(sys.executable))
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def startup_guard(exe: str, version: str, keep: Optional[str] = None) -> str:
     """Güncellemeden sonraki ilk açılışlar denemedir. Yeni sürüm iki kez açılışta ölürse eskisi geri gelir (ROLLED_BACK:
-    çağıran eski exe'yi başlatıp çıkar) ve bu sürüm `.skip` ile işaretlenir."""
+    çağıran eski exe'yi başlatıp çıkar) ve bu sürüm `.skip` ile işaretlenir.
+
+    Önceki deneme süreci hâlâ çalışıyorsa bu açılış sayılmaz (aynı anda açılan başka bir pencere): yoksa güncellemeden
+    sonraki ilk dakikada ilk pencere açıkken iki fotoğraf daha açmak sağlam sürümü geri aldırıyordu."""
     if keep:
         _move_out(exe, keep)
     kept, boot = _probation_files(exe, keep)
@@ -352,13 +400,10 @@ def startup_guard(exe: str, version: str, keep: Optional[str] = None) -> str:
     old = next((p for p in (kept, with_suffix(exe, ".old")) if os.path.exists(p)), None)
     if old is None:
         return Guard.NORMAL
-    try:
-        with open(boot, "r", encoding="utf-8") as handle:
-            starts = int(handle.read().strip() or 0) + 1
-    except (OSError, ValueError):
-        starts = 1
+    count, last_pid = _read_boot(boot)
+    starts = count if count > 0 and _same_app_alive(last_pid) else count + 1
     if starts <= MAX_PROBATION_STARTS:
-        _write(boot, str(starts))
+        _write(boot, f"{starts} {os.getpid()}")
         return Guard.PROBATION
     bad = with_suffix(exe, ".bad")
     _remove(bad)
