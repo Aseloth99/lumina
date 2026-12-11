@@ -131,6 +131,8 @@ and image codecs.
 
 Each [GitHub release](https://github.com/Aseloth99/lumina/releases/latest) also carries an exe built from this repository's source at that version's tag. It takes its updates from the same channel as the official build.
 
+**Unattended install:** the same exe saved as `Lumina-Katılımsız.exe` (any file name containing "Katılımsız" or "Katilimsiz" works) installs Lumina for the current user when opened, without questions or administrator rights: it goes to `%LOCALAPPDATA%\Programs\Lumina`, gets Start menu and desktop shortcuts and an entry in Settings > Apps, where it can be removed (or `Lumina.exe --kaldir`, with `--sessiz` for a silent removal). Under any other name the exe runs as a portable app.
+
 ### From source
 
 Requirements: Windows 10 or later, Python 3.12+, and a libmpv build (see below).

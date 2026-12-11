@@ -171,6 +171,30 @@ def _start_prefetch(argv: list[str]) -> None:
         pass
 
 
+def _tektik(argv: list[str]):
+    from pathlib import Path
+
+    from app.core import tektik
+    from app.core.paths import app_executable, launcher_path
+    from app.core.version import __version__
+
+    # Başlatıcıyla açılmış kopya %LOCALAPPDATA%\Lumina\runtime\<anahtar>\ altındadır: kaldırırken o önbellek de gider.
+    runtime = Path(sys.executable).resolve().parent.parent
+    extra = [runtime] if launcher_path() and runtime.name.lower() == "runtime" else []
+
+    def ui():
+        from app.ui.message_box import MessageBox
+        return tektik.qt_ui(MessageBox, "Lumina", str(ensure_app_icon()))
+
+    def cleanup():  # "Birlikte aç" / bağlam menüsü kayıtları silinen başlatıcıyı göstermesin
+        from app.core import registry
+
+        registry.uninstall_context_menu()
+
+    return tektik.handle(argv, "Lumina", __version__, "Lumina.Viewer", ui, exe=app_executable(),
+                         extra_dirs=extra, cleanup=cleanup)
+
+
 def main(argv: list[str] | None = None) -> int:
     from app.core import startup_trace
 
@@ -181,6 +205,11 @@ def main(argv: list[str] | None = None) -> int:
     if sandbox:
         _enter_sandbox(sandbox)
     argv = sys.argv if argv is None else argv
+    # Katılımsız kurulum: adında "Katılımsız" geçen exe kendini kurup kurulu kopyayı açar; "--kaldir" kurulu kopyayı kaldırır.
+    # Güncelleme deneme sayacından ÖNCE: bu kısa süreçler kurulu kopyanın açılışı sayılmasın.
+    tektik_code = _tektik(argv)
+    if tektik_code is not None:
+        return tektik_code
     # Güncelleme izi (QApplication'dan ÖNCE): `--wait-pid` beklemesi, çöken yeni sürümün geri alınması.
     boot = update_boot.begin(argv)
     if boot.rolled_back:

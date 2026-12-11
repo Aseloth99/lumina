@@ -397,6 +397,7 @@ def build_stylesheet(theme: str, accent: str | None = None) -> str:
         QWidget#centralContainer {{
             background: {container_bg};
             color: {p['text']};
+            border-top: 2px solid {p['accent']};
             border-radius: 10px;
         }}
         QWidget#stage {{

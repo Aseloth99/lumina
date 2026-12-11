@@ -129,6 +129,8 @@ eşleşen videoları, çift aynı adı taşısın diye yeniden adlandırır. Yal
 
 Her [GitHub sürümünde](https://github.com/Aseloth99/lumina/releases/latest) o sürümün etiketindeki kaynaktan derlenmiş bir exe de bulunur. Güncellemelerini resmî sürümle aynı kanaldan alır.
 
+**Katılımsız kurulum:** aynı exe `Lumina-Katılımsız.exe` adıyla kaydedilip (adında "Katılımsız" ya da "Katilimsiz" geçmesi yeter) açılınca programı bu kullanıcıya kurar; soru sormaz, yönetici izni istemez: `%LOCALAPPDATA%\Programs\Lumina` klasörüne kopyalanır, Başlat menüsü ve masaüstü kısayolu ile Ayarlar > Uygulamalar'da bir kaydı olur, oradan kaldırılabilir (ya da `Lumina.exe --kaldir`; sessiz kaldırma için `--sessiz` eklenir). Başka bir adla exe taşınabilir olarak çalışır.
+
 ### Kaynaktan
 
 Gereksinimler: Windows 10 ya da üstü, Python 3.12+ ve bir libmpv derlemesi (aşağıya bakın).
