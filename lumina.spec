@@ -143,6 +143,7 @@ hiddenimports += [
     "app.core.preview_store",
     "app.ui.seek_preview",
     "app.ui.chrome_widgets",
+    "app.ui.glass",
     "app.core.live_worker",
     "app.core.tracks",
     "app.core.resume_store",

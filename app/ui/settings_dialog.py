@@ -211,7 +211,19 @@ class SettingsDialog(ChromeDialog):
         if t_idx >= 0:
             self.combo_theme.setCurrentIndex(t_idx)
         self.combo_theme.currentIndexChanged.connect(self._on_theme_changed)
-        self.card_theme.layout().addWidget(self.combo_theme)
+        # Cam görünümü (varsayılan açık): yüzen yüzeyler arkalarındaki fotoğrafı buzlu cam gibi gösterir; kapalı = düz.
+        # Tema kutusunun yanında: sayfa yüksekliği değişmez (Oynatma kartının açıklaması sığmaya devam eder).
+        self.chk_glass = QCheckBox(self._t("glass_look"), self.card_theme)
+        self.chk_glass.setObjectName("card_checkbox")
+        self.chk_glass.setToolTip(self._t("glass_look_desc"))
+        self.chk_glass.setChecked(self.main_win.glass_look())
+        self.chk_glass.toggled.connect(self._on_glass_toggled)
+        theme_row = QHBoxLayout()
+        theme_row.setContentsMargins(0, 0, 0, 0)
+        theme_row.setSpacing(16)
+        theme_row.addWidget(self.combo_theme, 1)
+        theme_row.addWidget(self.chk_glass, 0)
+        self.card_theme.layout().addLayout(theme_row)
         layout.addWidget(self.card_theme)
 
         # Renk (vurgu) Kartı: 10 renk, MediaCompressor/TransferTCP ile aynı anahtarlar ve değerler
@@ -312,6 +324,10 @@ class SettingsDialog(ChromeDialog):
             self.main_win.set_theme(code)
             self._apply_style()
 
+    def _on_glass_toggled(self, on: bool) -> None:
+        self.main_win.set_glass_look(bool(on))
+        self._apply_style()
+
     def _on_accent_changed(self, key: str) -> None:
         self.main_win.set_accent(key)
         self._refresh_accent_dots()
@@ -365,6 +381,8 @@ class SettingsDialog(ChromeDialog):
             self.combo_theme.setItemText(1, self._t("dark"))
             self.combo_theme.setItemText(2, self._t("light"))
             self.combo_theme.blockSignals(False)
+            self.chk_glass.setText(self._t("glass_look"))
+            self.chk_glass.setToolTip(self._t("glass_look_desc"))
 
         if hasattr(self, "card_accent"):
             self.card_accent.lbl_title.setText(self._t("accent"))

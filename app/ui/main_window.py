@@ -30,6 +30,7 @@ from PyQt6.QtGui import (
     QImage,
     QKeySequence,
     QPainter,
+    QRegion,
     QShortcut,
 )
 from PyQt6.QtWidgets import (
@@ -166,6 +167,7 @@ from app.ui.chrome_widgets import (
 )
 from app.ui.media_actions import MediaActionsMixin
 from app.ui.fade import WindowFader
+from app.ui.glass import GlassBackdrop, GlassFrame, ShadowPainter
 from app.ui.osd import DropHighlight, Osd
 from app.core.recent import add_recent, clear_recent, recent_paths
 from app.ui.live_button import (
@@ -244,6 +246,10 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         self._strip_open = self._setting_bool("strip_open", True)
         # Son seçilen görünüm kipi (Sığdır / Doldur): her yeni dosyada ve bir sonraki açılışta geçerli olur.
         self._view_fill = self._setting_bool("view_fill", False)
+        # Cam görünümü (Ayarlar > Genel > Tema): yüzen yüzeyler arkalarındaki fotoğrafın bulanık hâlini gösterir.
+        # Kapalıyken pencere bu özellikten önceki görünümün aynısıdır. Katmanlar app/ui/glass.py'de.
+        self._glass_on = self._setting_bool("glass_look", theme_mod.GLASS_DEFAULT)
+        self.glass_backdrop = GlassBackdrop(self)
         self._opening_play = False
         self._scrubbing = False
         self._pending_seek: int | None = None
@@ -381,18 +387,77 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         viewer = getattr(self, "viewer", None)
         if viewer is None:
             return
+        root = getattr(self, "root_layout", None)
+        if root is not None and root.indexOf(self.dock_wrap) >= 0:
+            root.removeWidget(self.dock_wrap)
         if self.dock_wrap.parent() is not viewer:
             self.dock_wrap.setParent(viewer)
         if self.viewer_col.indexOf(self.dock_wrap) < 0:
             self.viewer_col.addWidget(self.dock_wrap)
+        self._dock_wide = False
+
+    def _place_dock_below_body(self) -> None:
+        """Pencere modu, ayrıntı paneli açık ve düğmeler fotoğraf sütununa sığmıyor: alt çubuk pencere boyunca,
+        gövdenin altında durur; panel onun üstünde biter (çubuk paneli örtmez, düğmeler kırpılmaz)."""
+        root = getattr(self, "root_layout", None)
+        if root is None:
+            return
+        if self.viewer_col.indexOf(self.dock_wrap) >= 0:
+            self.viewer_col.removeWidget(self.dock_wrap)
+        if self.dock_wrap.parent() is not self.container:
+            self.dock_wrap.setParent(self.container)
+        if root.indexOf(self.dock_wrap) < 0:
+            root.addWidget(self.dock_wrap)
+        self._dock_wide = True
+
+    def _relayout_dock(self) -> None:
+        """Düğme kümesinin genişliği değişti (ör. video düğmeleri göründü): alt çubuğu yeniden sığdır."""
+        if self.isFullScreen():
+            self._layout_overlay_dock()
+        else:
+            self._window_dock_key = None
+            self._layout_window_dock()
+
+    def schedule_window_dock_sync(self) -> None:
+        timer = getattr(self, "_dock_sync_timer", None)
+        if timer is None:
+            timer = self._dock_sync_timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.setInterval(0)
+            timer.timeout.connect(self._sync_window_dock)
+        timer.start()
+
+    def _sync_window_dock(self) -> None:
+        """Sahne yeniden boyutlandı (pencere modu): fotoğraf sütunu ya da panel değiştiyse alt çubuğun yeri ve
+        sığdırması yenilenir (yalnızca yükseklik değişince iş yok)."""
+        if self.isFullScreen() or not hasattr(self, "dock_wrap") or not hasattr(self, "_gallery_on"):
+            return
+        viewer = getattr(self, "viewer", None)
+        key = (
+            viewer.width() if viewer is not None else 0, self.container.width(), self.details.isVisible(),
+            self._gallery_on, self.bottom_dock.natural_width(),
+        )
+        if key != getattr(self, "_window_dock_key", None):
+            self._layout_window_dock()
 
     def _layout_window_dock(self) -> None:
-        """Pencere modunda alt barı yatayda ortala."""
+        """Pencere modunda alt barı yerleştir: fotoğraf sütununda ortalı; ayrıntı paneli açıkken düğmeler sütuna
+        sığmıyorsa pencere boyunca, gövdenin altında. Her durumda düğmeler sığdırılır (BottomDock.fit_items)."""
         if self.isFullScreen():
             return
+        self._fit_details_above_dock(None)  # pencere modunda ayrıntı paneli tam boy
         if not hasattr(self, "dock_wrap") or not hasattr(self, "bottom_dock"):
             return
-        self._ensure_dock_in_viewer()
+        viewer = getattr(self, "viewer", None)
+        column = viewer.width() if viewer is not None else self.width() - 32
+        natural = self.bottom_dock.natural_width()
+        self._window_dock_key = (column, self.container.width(), self.details.isVisible(), self._gallery_on, natural)
+        # Düğmeler panelin yanındaki fotoğraf sütununa sığmıyorsa çubuk pencere boyunca, gövdenin altına iner.
+        wide = (not self._gallery_on) and self.details.isVisible() and natural > column - 24
+        if wide:
+            self._place_dock_below_body()
+        else:
+            self._ensure_dock_in_viewer()
         if self._gallery_on:
             self.dock_wrap.hide()  # galeride alt bar yok: ızgara pencerenin altına kadar uzanır
             return
@@ -400,13 +465,12 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         self.dock_wrap.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         self.dock_wrap.setMinimumWidth(0)
         self.dock_wrap.setMaximumWidth(16777215)
-        viewer = getattr(self, "viewer", None)
-        avail = max(360, viewer.width() if viewer is not None else self.width() - 32)
-        self.bottom_dock.update_dock_geometry(avail)
+        avail = self.container.width() if wide else column
+        self.bottom_dock.update_dock_geometry(max(360, avail))
         self.bottom_dock.adjustSize()
         layout = self.dock_wrap.layout()
         if layout is not None:
-            layout.setContentsMargins(10, 0, 10, 8)
+            layout.setContentsMargins(10, 6 if wide else 0, 10, 8)
         self.dock_wrap.updateGeometry()
 
     def _relayout_shell(self) -> None:
@@ -586,7 +650,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         self.container.setObjectName("centralContainer")
         self.setCentralWidget(self.container)
 
-        root = QVBoxLayout(self.container)
+        self.root_layout = root = QVBoxLayout(self.container)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
@@ -634,7 +698,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         body.addWidget(self.details)
         root.addLayout(body, stretch=1)
 
-        self.nav_bar = QFrame(self.container)
+        self.nav_bar = GlassFrame(self.container)
         self.nav_bar.setObjectName("navBar")
         self.nav_bar.setProperty("role", "glass")
         self.nav_bar.setFixedHeight(36)
@@ -643,7 +707,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         nav.setContentsMargins(6, 0, 6, 0)
         nav.setSpacing(2)
 
-        self.brand_bar = QFrame(self.container)
+        self.brand_bar = GlassFrame(self.container)
         self.brand_bar.setObjectName("brandBar")
         self.brand_bar.setProperty("role", "glass")
         self.brand_bar.setFixedHeight(36)
@@ -690,7 +754,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         self.btn_close.clicked.connect(self.close)
         nav.addWidget(self.btn_close)
 
-        self.file_chip = QFrame(self.container)
+        self.file_chip = GlassFrame(self.container)
         self.file_chip.setObjectName("fileChip")
         self.file_chip.setProperty("role", "glass")
         self.file_chip.setFixedHeight(36)
@@ -719,7 +783,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
 
         # "Yükleniyor" kapsülü videonun ortasında durur → kendi şeffaf üst penceresinde.
         self._busy_host = OverlayHost(self)
-        self.busy_chip = QFrame()
+        self.busy_chip = GlassFrame()
         self.busy_chip.setObjectName("busyChip")
         self.busy_chip.setProperty("role", "glass")
         self._busy_host.adopt(self.busy_chip)
@@ -926,6 +990,15 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         self.seek_bar.hover_ratio.connect(self._on_seek_hover)
         self.seek_bar.hover_ended.connect(self._hide_seek_preview)
         self._build_transport_controls()
+        # Alt çubuk hiçbir genişlikte düğme kırpmaz: yer yetmezse en az önemliden başlayarak bunlar gizlenir
+        # (şerit düğmesi, hız, döndür, yakınlaştır/uzaklaştır, kare adımı, çöp kutusu, en son ayrıntılar; şerit
+        # düğmesi dışında hepsinin kısayolu var).
+        self.bottom_dock.set_optional_groups([
+            [self.btn_strip], [self.btn_speed], [self.btn_rot_right], [self.btn_zoom_out, self.btn_zoom_in],
+            [self.btn_frame_back, self.btn_frame_fwd], [self.btn_trash], [self.btn_info],
+        ])
+        self.bottom_dock.watch_items()
+        self.bottom_dock.relayout_requested.connect(self._relayout_dock)
         self.seek_preview = QFrame(self)
         self.seek_preview.setObjectName("seekPreview")
         self.seek_preview.setWindowFlags(
@@ -968,6 +1041,64 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         )
         self._refresh_icons()
         self._refresh_mode_buttons()
+        self._wire_glass()
+
+    # --- cam görünümü (app/ui/glass.py) ---
+    def _wire_glass(self) -> None:
+        """Cam katmanını yenileyen olaylar ve pencere zemini/gölge boyayıcıları. Ayar kapalıyken hiçbiri iş yapmaz.
+
+        Katman yalnızca görünüm DURULUNCA bir kez hesaplanır (GlassBackdrop.schedule birleştirir); boyama hesap yapmaz."""
+        from app.ui.glass import GeometryWatcher
+
+        backdrop = self.glass_backdrop
+        self.canvas.image_changed.connect(backdrop.source_changed)
+        self.canvas.zoom_changed.connect(backdrop.schedule)
+        self.canvas.horizontalScrollBar().valueChanged.connect(backdrop.schedule)
+        self.canvas.verticalScrollBar().valueChanged.connect(backdrop.schedule)
+        self.stage.stack.currentChanged.connect(backdrop.schedule)
+        self._glass_watch = GeometryWatcher(
+            (self.container, self.viewer, self.stage, self.canvas.viewport()), backdrop.schedule, self
+        )
+        backdrop.changed.connect(self._repaint_glass)
+        self._glass_bg = ShadowPainter(
+            self.container, lambda: [self.brand_bar, self.nav_bar, self.file_chip, self.details], self._glass_radius,
+            ambient=True,
+        )
+        self._glass_dock_shadow = ShadowPainter(self.dock_wrap, lambda: [self.bottom_dock], lambda _w: 18.0)
+
+    @staticmethod
+    def _glass_radius(widget) -> float:
+        return 14.0 if widget.objectName() == "detailsPanel" else 18.0
+
+    def _repaint_glass(self) -> None:
+        """Katman yenilendi: cam yüzeyler ve pencere zemini yeniden boyanır. Sahne (fotoğraf/video) bölgesi
+        boyanmaz: katman orada yalnızca üstteki kapsüllerde (ekran üstü bilgi, bildirim) görünür."""
+        container = getattr(self, "container", None)
+        if container is not None:
+            region = QRegion(container.rect())
+            stage = getattr(self, "stage", None)
+            if stage is not None and stage.isVisible() and stage.window() is container.window():
+                region -= QRegion(QRect(stage.mapTo(container, QPoint(0, 0)), stage.size()))
+            container.update(region)
+        widgets = [
+            getattr(self, name, None)
+            for name in ("brand_bar", "nav_bar", "file_chip", "details", "dock_wrap", "bottom_dock", "busy_chip")
+        ]
+        for owner in (getattr(self, "_osd", None), getattr(self, "_toast", None)):
+            widgets.append(getattr(owner, "host", None))
+        for w in widgets:
+            if w is not None and w.isVisible():
+                w.update()
+
+    def set_glass_look(self, on: bool) -> None:
+        """Ayarlar > Genel > Tema > "Cam görünümü": kaydeder ve anında uygular (kapalı = eski düz görünüm)."""
+        self._glass_on = bool(on)
+        self.settings.setValue("glass_look", self._glass_on)
+        self.apply_theme()
+        self.stage.layout_chrome()
+
+    def glass_look(self) -> bool:
+        return bool(self._glass_on)
 
     def _icon_button(self, slot) -> QPushButton:
         btn = QPushButton()
@@ -1046,7 +1177,12 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
 
     def _toggle_ink(self, btn: QPushButton) -> QColor:
         palette = theme_mod.palette(self._resolved_theme(), self.accent)
-        return QColor(palette["active_ink"] if btn.property("active") == "true" else palette["ink"])
+        if btn.property("active") != "true":
+            return QColor(palette["ink"])
+        if getattr(self, "_glass_on", False):
+            # cam görünümünde açık düğme içe göçük vurgu zeminli: simge o zeminin iki ucunda da okunur (3:1)
+            return QColor(theme_mod.glass_tokens(self._resolved_theme(), self.accent)["active_ink"])
+        return QColor(palette["active_ink"])
 
     def _bind_toggle_icon(self, btn: QPushButton, factory) -> None:
         """Açık/kapalı düğme: kapalıyken tek renk, açıkken vurgu renginde simge; her polish'te yeniden boyanır."""
@@ -1350,7 +1486,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         resolved = self._resolved_theme()
         theme_mod.set_active(resolved, self.accent)
         pal = theme_mod.palette(resolved, self.accent)
-        style = theme_mod.build_stylesheet(resolved, self.accent)
+        style = theme_mod.build_stylesheet(resolved, self.accent, glass=self._glass_on)
         self.setStyleSheet(style)
         app = QApplication.instance()
         if app is not None:
@@ -1390,6 +1526,10 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         if self.gallery is not None:
             self.gallery.set_palette(pal)
         self.details.apply_chrome(resolved == "dark")
+        self.glass_backdrop.configure(self._glass_on, resolved, self.accent)
+        self.details.set_glass_look(self._glass_on)
+        self.bottom_dock.set_glass_look(self._glass_on)
+        self._repaint_glass()
         if hasattr(self, "empty"):
             self.empty.refresh_style()  # boş ekran yıldızı vurgu rengini alır (yalnızca kurulurken boyanıyordu)
         self._refresh_icons()
@@ -1487,11 +1627,11 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         self._refresh_strip_icon()
 
     def _fit_brand_text(self, stage_width: int) -> None:
-        """Dar pencerede marka kapsülü yalnızca 'LUMINA' olur (dosya adına yer açar)."""
-        full = f"LUMINA · {self.t('live_photo_title')}"
-        text = full if stage_width >= 760 else "LUMINA"
-        if self.lbl_brand.text() != text:
-            self.lbl_brand.setText(text)
+        """Dar pencerede marka kapsülü yalnızca 'LUMINA' olur (dosya adına yer açar), daha da darda gizlenir. Metin ve
+        genişlik plan_top_chrome'da seçilir (dil/oynatma değişince kapsüller yeniden yerleşir)."""
+        stage = getattr(self, "stage", None)
+        if stage is not None:
+            stage.layout_chrome()
 
     def _set_chip_name(self, name: str) -> None:
         self._chip_name = name
@@ -1513,6 +1653,73 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
             text = fm.elidedText(name, Qt.TextElideMode.ElideMiddle, max(48, int(max_text_width)))
         if self.lbl_filename.text() != text:
             self.lbl_filename.setText(text)
+
+    CHIP_MIN_W = 120  # dosya adı kapsülü bundan darsa gösterilmez (yalnızca "Sq…pg" kalırdı)
+
+    def plan_top_chrome(self, lo: int, hi: int, nav_w: int, brand_pad: int, brand_min: int) -> dict:
+        """Üst kapsüllerin (marka, dosya adı, pencere düğmeleri) yatay yerleşimi, [lo, hi] aralığında: fotoğraf
+        sütunu, iç boşluklar düşülmüş. Ayrıntı paneli açıkken sütun panelin solunda biter; hiçbir kapsül birbirine ya
+        da panele (başlığına, kapat düğmesine) taşmaz. Pencere ve tam ekran modu aynı planı kullanır.
+
+        Öncelik: pencere düğmeleri > dosya adı > marka. Yer daraldıkça sırayla: dosya adı ortadan kısalır, marka
+        "LUMINA"ya iner, marka gizlenir, en son dosya adı gizlenir. Pencere düğmeleri her zaman görünür.
+
+        Dönüş: nav_x/nav_w, brand (metin, genişlik) | None, chip (sol, sağ) | None. Dar sütunda sonradan gösterilen
+        kapsüller bu kararı izlesin diye `_brand_fits` / `_chip_fits` da güncellenir."""
+        gap = 10
+        nav_w = max(0, min(nav_w, hi - lo))
+        nav_x = max(lo, hi - nav_w)
+        room = nav_x - gap - lo  # marka + dosya adı için yer
+        want_chip = (
+            bool(getattr(self, "_chip_name", "")) and getattr(self, "current_idx", -1) >= 0
+            and bool(getattr(self, "image_files", []))
+        )
+        full = f"LUMINA · {self.t('live_photo_title')}"
+        texts = [full, "LUMINA"] if (hi - lo) >= 760 - 28 else ["LUMINA"]  # tam ad yalnızca geniş sütunda
+        widths = {}
+        for text in texts:
+            if self.lbl_brand.text() != text:
+                self.lbl_brand.setText(text)
+            self.brand_bar.adjustSize()
+            widths[text] = self.brand_bar.sizeHint().width() + brand_pad
+        # Marka, dosya adına rahat bir yer (adın kendisi ya da en az 240 px) bırakıyorsa tam/geniş halde kalır;
+        # bırakmıyorsa önce doğal genişliğine, sonra "LUMINA"ya iner; ad ancak en dar halde CHIP_MIN_W'a kadar kısalır.
+        chip_natural = 0
+        if want_chip:
+            margins = self.file_chip.layout().contentsMargins()
+            chip_natural = (self.lbl_filename.fontMetrics().horizontalAdvance(self._chip_name)
+                            + margins.left() + margins.right() + 8)
+        comfy = gap + min(chip_natural, 240) if want_chip else 0
+        tight = gap + self.CHIP_MIN_W if want_chip else 0
+        candidates = []
+        for text in texts:
+            candidates += [(text, max(widths[text], brand_min), comfy), (text, widths[text], comfy)]
+        candidates.append((texts[-1], widths[texts[-1]], tight))
+        brand = next(((text, width) for text, width, need in candidates if width + need <= room), None)
+        show_chip = want_chip
+        if brand is None and not (want_chip and room >= self.CHIP_MIN_W):
+            show_chip = False  # dosya adı da sığmıyor: yalnızca marka (o da sığarsa)
+            brand = next(((text, widths[text]) for text in texts if widths[text] <= room), None)
+        chip_lo = lo + brand[1] + gap if brand is not None else lo
+        chip_hi = nav_x - gap
+        if chip_hi - chip_lo < self.CHIP_MIN_W:
+            show_chip = False
+        text = brand[0] if brand is not None else texts[-1]
+        if self.lbl_brand.text() != text:
+            self.lbl_brand.setText(text)
+        self._brand_fits = brand is not None
+        self._chip_fits = show_chip
+        return {
+            "nav_x": nav_x, "nav_w": nav_w, "brand": brand,
+            "chip": (chip_lo, chip_hi) if show_chip else None,
+        }
+
+    def _chrome_column(self) -> tuple[int, int]:
+        """Fotoğraf sütunu (x, genişlik), pencere koordinatlarında: ayrıntı paneli açıkken onun solu."""
+        stage = getattr(self, "stage", None)
+        if stage is None or stage.width() <= 0:
+            return 0, self.width()
+        return stage.mapTo(self, QPoint(0, 0)).x(), stage.width()
 
     def _fit_chip_x(self, lo: int, hi: int, center: int) -> tuple[int, int]:
         """Dosya adı kapsülünü [lo, hi] aralığına sığdır (marka ve pencere düğmeleriyle çakışmaz).
@@ -1574,7 +1781,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
             # Şerit = her kardeş için küçük resim çözme + Live rozet taraması; ilk kareyle yarışmasın.
             self._after_frame(self._sync_filmstrip)
             return
-        self.btn_strip.setVisible(many)
+        self.bottom_dock.set_wanted(self.btn_strip, many)
         split = many and self._strip_open
         if not many:
             self.filmstrip.clear_strip()
@@ -1782,7 +1989,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         self.file_chip.setVisible(True)
         if self.isFullScreen():
             self._layout_overlay_chrome()
-            if not self._cursor_blank:
+            if not self._cursor_blank and getattr(self, "_chip_fits", True):
                 self._chip_host.show()
         self.stage.layout_chrome()
 
@@ -2490,6 +2697,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         self.lbl_filename.setToolTip(chip_tip)
         self.file_chip.setToolTip(chip_tip)
         self.file_chip.setVisible(True)
+        self.stage.layout_chrome()  # ad değişti: kapsüller yeniden yerleşir (sığmayan ad kısalır/gizlenir)
         if self._folder_ready:
             self.lbl_counter.setText(f"{self.current_idx + 1}  /  {len(self.image_files)}")
             self.btn_prev.setEnabled(self.current_idx > 0)
@@ -3474,6 +3682,12 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         if hasattr(self, "dock_wrap") and hasattr(self, "_dock_host"):
             if hasattr(self, "viewer_col") and self.viewer_col.indexOf(self.dock_wrap) >= 0:
                 self.viewer_col.removeWidget(self.dock_wrap)
+            if getattr(self, "root_layout", None) is not None and self.root_layout.indexOf(self.dock_wrap) >= 0:
+                self.root_layout.removeWidget(self.dock_wrap)
+            self._dock_wide = False
+            layout = self.dock_wrap.layout()
+            if layout is not None:
+                layout.setContentsMargins(10, 0, 10, 8)
             self._dock_host.adopt(self.dock_wrap)
 
         if hasattr(self, "brand_bar") and hasattr(self, "_brand_host"):
@@ -3576,34 +3790,35 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         if not self.isFullScreen():
             return
         origin = self.mapToGlobal(QPoint(0, 0))
-        cw = self.width()
-        ch = self.height()
         top_y = 16
         inset = 20
+        # Kapsüller fotoğraf sütununda: ayrıntı paneli açıkken onun solunda kalır (panelin başlığını ve kapat düğmesini
+        # örtmez); yer daraldıkça plan_top_chrome adı kısaltır, markayı kısaltır/gizler.
+        col_x, col_w = self._chrome_column()
+        lo, hi = col_x + inset, col_x + col_w - inset
+        nav_w = 0
+        if hasattr(self, "nav_bar"):
+            self.nav_bar.adjustSize()
+            nav_w = self.nav_bar.sizeHint().width() + 6
+        plan = self.plan_top_chrome(lo, hi, nav_w, brand_pad=12, brand_min=0)
 
-        # Sol üstte brand kapsülü (36px yükseklik)
+        # Sol üstte marka kapsülü (36px yükseklik)
         if hasattr(self, "_brand_host") and hasattr(self, "brand_bar"):
-            self.brand_bar.adjustSize()
-            bw = self.brand_bar.sizeHint().width() + 12
-            self._brand_host.place(QRect(origin.x() + inset, origin.y() + top_y, bw, 36))
+            if plan["brand"] is not None:
+                self.brand_bar.setMinimumWidth(0)
+                self.brand_bar.setMaximumWidth(16777215)
+                self._brand_host.place(QRect(origin.x() + lo, origin.y() + top_y, plan["brand"][1], 36))
+            else:
+                self._brand_host.hide()
 
         # Sağ üstte pencere/nav kontrolleri (36px yükseklik)
         if hasattr(self, "_nav_host") and hasattr(self, "nav_bar"):
-            self.nav_bar.adjustSize()
-            nw = self.nav_bar.sizeHint().width() + 6
-            self._nav_host.place(QRect(origin.x() + max(inset, cw - nw - inset), origin.y() + top_y, nw, 36))
+            self._nav_host.place(QRect(origin.x() + plan["nav_x"], origin.y() + top_y, plan["nav_w"], 36))
 
         # Üst ortada dosya adı kapsülü (36px yükseklik)
-        loaded = getattr(self, "current_idx", -1) >= 0 and bool(getattr(self, "image_files", []))
-        lbl = getattr(self, "lbl_filename", None)
-        lbl_has_text = bool(lbl.text()) if lbl is not None else False
         if hasattr(self, "_chip_host") and hasattr(self, "file_chip"):
-            if loaded and lbl_has_text:
-                gap = 10
-                lo = self.brand_bar.width() + 12 + inset + gap if hasattr(self, "brand_bar") else inset
-                nav_w = self.nav_bar.sizeHint().width() + 6 if hasattr(self, "nav_bar") else 0
-                hi = cw - nav_w - inset - gap
-                chip_x, chip_w = self._fit_chip_x(lo, hi, cw // 2)
+            if plan["chip"] is not None:
+                chip_x, chip_w = self._fit_chip_x(plan["chip"][0], plan["chip"][1], col_x + col_w // 2)
                 self._chip_host.place(QRect(origin.x() + chip_x, origin.y() + top_y, chip_w, 36))
             else:
                 self._chip_host.hide()
@@ -3622,11 +3837,11 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
                 self.dock_wrap.show()
             if hasattr(self, "bottom_dock"):
                 self.bottom_dock.show()
-        if hasattr(self, "_brand_host"):
+        if hasattr(self, "_brand_host") and getattr(self, "_brand_fits", True):
             self._fade_host_in(self._brand_host)
         lbl = getattr(self, "lbl_filename", None)
         lbl_has_text = bool(lbl.text()) if lbl is not None else False
-        if hasattr(self, "_chip_host") and loaded and lbl_has_text:
+        if hasattr(self, "_chip_host") and loaded and lbl_has_text and getattr(self, "_chip_fits", True):
             self._fade_host_in(self._chip_host)
         if hasattr(self, "_nav_host"):
             self._fade_host_in(self._nav_host)
@@ -3673,17 +3888,51 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         cw = self.width()
         ch = self.height()
         side = 48
-        self.bottom_dock.update_dock_geometry(max(360, cw - side))
+        # Fotoğraf sütununda (ayrıntı paneli açıkken onun solunda) ortalanır; sütuna sığmayan çok dar ekranda
+        # pencereye taşar ama sütunun soluna yaslanır (panelin olabildiğince azını örter).
+        col_x, col_w = self._chrome_column()
+        panel_open = hasattr(self, "details") and self.details.isVisible()
+        # Düğmeler panelin yanındaki sütuna sığmıyorsa (dar ekran / büyük ölçek) bar ekranın altında ortalanır ve
+        # panel onun üstünde biter (bar paneli örtmez). Bar hiçbir durumda düğme kırpmaz (BottomDock.fit_items).
+        natural = self.bottom_dock.natural_width()
+        wide = panel_open and natural + 24 > col_w - side
+        base = cw if wide else col_w
+        if natural + 24 > base - side:
+            side = 16  # çok dar ekran (büyük ölçek): kenar payı küçülür, düğmelere yer kalır
+        avail = base - side
+        self.bottom_dock.update_dock_geometry(max(360, avail))
         self.bottom_dock.adjustSize()
         dock_w = max(self.bottom_dock.sizeHint().width(), self.bottom_dock.minimumWidth())
-        dw = min(cw - side, dock_w + 24)
         dh = self.bottom_dock.sizeHint().height() + 8
-
-        dx = (cw - dw) // 2
         dy = max(12, ch - dh - 20)
+        dw = min(cw - side, dock_w + 24)
+        if wide:
+            dx = (cw - dw) // 2
+            self._fit_details_above_dock(dy)
+        else:
+            dx = col_x + (col_w - dw) // 2
+            self._fit_details_above_dock(None)
         global_geo = QRect(origin.x() + int(dx), origin.y() + int(dy), int(dw), int(dh))
         if hasattr(self, "_dock_host"):
             self._dock_host.place(global_geo)
+
+    def _fit_details_above_dock(self, dock_top: int | None) -> None:
+        """Tam ekranda alt bar ayrıntı panelinin altına uzanıyorsa panel barın 12 px üstünde biter (`None`: tam boy)."""
+        details = getattr(self, "details", None)
+        layout = getattr(self, "body_layout", None)
+        if details is None or layout is None:
+            return
+        cap = None if dock_top is None else max(160, int(dock_top) - 12)
+        if cap == getattr(self, "_details_cap", None):
+            return
+        self._details_cap = cap
+        if cap is None:
+            details.setMinimumHeight(0)
+            details.setMaximumHeight(16777215)
+            layout.setAlignment(details, Qt.AlignmentFlag(0))
+        else:
+            details.setFixedHeight(cap)
+            layout.setAlignment(details, Qt.AlignmentFlag.AlignTop)
 
     def _ensure_chrome_visible(self) -> None:
         if QApplication.activePopupWidget() is not None:
@@ -4375,6 +4624,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         except Exception:
             pass
         self._preview.shutdown()  # capture'ı bırak: geçici dosyalar silinebilsin
+        self.glass_backdrop.shutdown()
         self.temps.clear()
         discard_undo(self._undo)
         self.pool.waitForDone(5000)

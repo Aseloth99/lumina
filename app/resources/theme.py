@@ -319,7 +319,16 @@ def combo_arrow_qss(selector: str, color: str) -> str:
 # ---------------------------------------------------------------------------------------------------------------
 # Ana pencere stil sayfası
 # ---------------------------------------------------------------------------------------------------------------
-def build_stylesheet(theme: str, accent: str | None = None) -> str:
+def build_stylesheet(theme: str, accent: str | None = None, glass: bool = False) -> str:
+    """Ana pencerenin stil sayfası. `glass=True` ("Cam görünümü" açık) sona cam/yumuşak kabartma kurallarını ekler;
+    kapalıyken çıktı bu özellikten önceki stil sayfasıyla birebir aynıdır."""
+    qss = _base_stylesheet(theme, accent)
+    if glass:
+        qss += glass_stylesheet(theme, accent)
+    return qss
+
+
+def _base_stylesheet(theme: str, accent: str | None = None) -> str:
     p = palette(theme, accent)
     dark = p["is_dark"]
     # Katmanlı yüzeylerde ince çizgi/vurgu için üst örtü rengi: koyuda beyaz, açıkta siyah
@@ -716,6 +725,226 @@ def build_stylesheet(theme: str, accent: str | None = None) -> str:
             color: {p['text']};
         }}
     """
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Cam görünümü ("Cam görünümü" / "Glass look"; Ayarlar > Genel > Tema, varsayılan açık)
+# ---------------------------------------------------------------------------------------------------------------
+GLASS_DEFAULT = True
+
+# Cam yüzeyin üstündeki yazı/simge renkleri (paletin, ham/batık zeminlere göre 4,5:1 denetlenmiş renkleri)
+GLASS_INKS = ("text", "text_muted", "ink", "ink2", "accent_text")
+# Kontrast payı: camın parlaklık sınırı, en zor yazı rengi için hesaplanan sınırın bu kadar içinde kalır (ayrıntı
+# kartlarının %3-4'lük örtüsü, bilineer büyütme ve 8 bit yuvarlama bu payın içinde kalır).
+GLASS_SAFETY = 0.85
+# Açık temada payın daha geniş olması gerekir: parlaklık sRGB'de karıştırılınca (büyütme, kenar yumuşatma) iki farklı
+# renkli açık pikselin ortası her ikisinden de biraz koyu düşer.
+GLASS_SAFETY_LIGHT = 0.80
+
+
+def _lum_ceiling(fg: str, target: float = 4.5) -> float:
+    """Koyu zemin: `fg` yazısının `target` kontrastı sağladığı en yüksek zemin parlaklığı."""
+    return (luminance(fg) + 0.05) / target - 0.05
+
+
+def _lum_floor(fg: str, target: float = 4.5) -> float:
+    """Açık zemin: `fg` yazısının `target` kontrastı sağladığı en düşük zemin parlaklığı."""
+    return target * (luminance(fg) + 0.05) - 0.05
+
+
+def glass_tokens(theme: str, accent: str | None = None) -> dict:
+    """Cam görünümünün tüm sayıları (app/ui/glass.py ve cam stil sayfası buradan okur; testler de).
+
+    * `lum_max` (koyu) / `lum_min` (açık): bulanık fotoğraftan gelen her cam pikselinin parlaklık sınırı. Paletteki
+      her yazı rengi (GLASS_INKS) camın en parlak (koyu tema) / en koyu (açık tema) pikselinde de 4,5:1'i sağlar:
+      fotoğraf ne olursa olsun yazılar okunur.
+    * `ambient_*`: pencere modunda kapsüllerin arkasındaki zemin (aynı fotoğraf, çok bulanık, temaya bastırılmış).
+    * `fallback`: fotoğraf yokken (boş ekran) ya da video oynarken camın düz, yarı saydam dolgusu (RGBA).
+    * Düğmeler: yumuşak kabartma (üst açık kenar, alt koyu kenar) ve basılı/açık hâlde içe göçük görünüm.
+    """
+    p = palette(theme, accent)
+    dark = p["is_dark"]
+    inks = [p[k] for k in GLASS_INKS]
+    t: dict = {"is_dark": dark}
+    if dark:
+        ceiling = min(_lum_ceiling(c) for c in inks)
+        t.update(
+            lum_max=ceiling * GLASS_SAFETY, lum_min=0.0,
+            saturation=1.50, tint="#161616", tint_amount=0.12, lift=0.075, blur_radius=3,
+            ambient_lum_max=ceiling * 0.32, ambient_lum_min=0.0, ambient_saturation=1.30,
+            ambient_tint="#101010", ambient_tint_amount=0.30, ambient_radius=7,
+            fallback=(18, 18, 18, 234),
+            highlight=(255, 255, 255, 64), highlight_side=(255, 255, 255, 14), border=(255, 255, 255, 26),
+            shadow=(0, 0, 0), shadow_alphas=(46, 30, 18, 9, 4),
+            btn_top="rgba(255, 255, 255, 0.10)", btn_bottom="rgba(255, 255, 255, 0.025)",
+            btn_hover_top="rgba(255, 255, 255, 0.16)", btn_hover_bottom="rgba(255, 255, 255, 0.06)",
+            btn_edge_hi="rgba(255, 255, 255, 0.20)", btn_edge_side="rgba(255, 255, 255, 0.09)",
+            btn_edge_lo="rgba(0, 0, 0, 0.42)",
+            btn_press_top="rgba(0, 0, 0, 0.34)", btn_press_bottom="rgba(0, 0, 0, 0.10)",
+            btn_press_edge_hi="rgba(0, 0, 0, 0.50)", btn_press_edge_lo="rgba(255, 255, 255, 0.14)",
+            sys_hover_top="rgba(255, 255, 255, 0.13)", sys_hover_bottom="rgba(255, 255, 255, 0.04)",
+            # açık (active) düğme: vurgu tonlu, içe göçük (üstü koyu, altı açık); opak: simge kontrastı camdan bağımsız
+            # (vurgu payı, paletin açık simge rengi her vurguda 3:1'in üstünde kalacak kadar: simge rengi iki görünümde aynı)
+            active_top=mix("#0a0a0a", p["accent"], 0.22), active_bottom=mix("#161616", p["accent"], 0.30),
+            active_hover_top=mix("#0c0c0c", p["accent"], 0.27), active_hover_bottom=mix("#1a1a1a", p["accent"], 0.36),
+            # ayrıntı kartları: camın içine hafif gömülü kuyular (koyu örtü: üstündeki açık yazıların kontrastı artar)
+            card="rgba(0, 0, 0, 0.18)", card_edge="rgba(255, 255, 255, 0.07)",
+        )
+    else:
+        floor = max(_lum_floor(c) for c in inks)
+        t.update(
+            lum_max=1.0, lum_min=1.0 - (1.0 - floor) * GLASS_SAFETY_LIGHT,
+            saturation=1.30, tint="#fafafa", tint_amount=0.30, lift=0.10, blur_radius=3,
+            ambient_lum_max=1.0, ambient_lum_min=0.50, ambient_saturation=1.20,
+            ambient_tint="#e4e4e4", ambient_tint_amount=0.50, ambient_radius=7,
+            fallback=(250, 250, 250, 232),
+            highlight=(255, 255, 255, 235), highlight_side=(255, 255, 255, 120), border=(0, 0, 0, 30),
+            shadow=(0, 0, 0), shadow_alphas=(26, 17, 10, 5, 2),
+            btn_top="rgba(255, 255, 255, 0.92)", btn_bottom="rgba(255, 255, 255, 0.50)",
+            btn_hover_top="rgba(255, 255, 255, 1.0)", btn_hover_bottom="rgba(255, 255, 255, 0.78)",
+            btn_edge_hi="rgba(255, 255, 255, 1.0)", btn_edge_side="rgba(0, 0, 0, 0.08)",
+            btn_edge_lo="rgba(0, 0, 0, 0.22)",
+            btn_press_top="rgba(0, 0, 0, 0.11)", btn_press_bottom="rgba(0, 0, 0, 0.03)",
+            btn_press_edge_hi="rgba(0, 0, 0, 0.24)", btn_press_edge_lo="rgba(255, 255, 255, 0.95)",
+            sys_hover_top="rgba(255, 255, 255, 0.95)", sys_hover_bottom="rgba(255, 255, 255, 0.55)",
+            active_top=mix("#ffffff", p["accent2"], 0.27), active_bottom=mix("#ffffff", p["accent2"], 0.13),
+            active_hover_top=mix("#ffffff", p["accent2"], 0.33), active_hover_bottom=mix("#ffffff", p["accent2"], 0.18),
+            # ayrıntı kartları: camın üstünde hafif kabarık (açık örtü: üstündeki koyu yazıların kontrastı artar)
+            card="rgba(255, 255, 255, 0.45)", card_edge="rgba(0, 0, 0, 0.07)",
+        )
+    # Açık düğmenin simgesi/yazısı: içe göçük zeminin İKİ ucunda da okunur (simge 3:1, yazı 4,5:1)
+    worst_active = max((t["active_top"], t["active_bottom"], t["active_hover_top"], t["active_hover_bottom"]),
+                       key=lambda c: -contrast(c, p["active_ink"]))
+    t["active_ink"] = readable(p["active_ink"], worst_active, 3.0)
+    t["active_text"] = readable("#ffffff" if dark else p["accent_text"], worst_active, 4.5)
+    # Seçili metin düğmesi (Sığdır/Doldur): vurgu dolgusu, içe göçük. Beyaz yazıda üst koyulaşır, koyu yazıda alt
+    # açılır; iki durumda da yazı kontrastı yalnızca artar.
+    if p["on_fill"] == "#ffffff":
+        t["fill_top"], t["fill_bottom"] = mix(p["fill"], "#000000", 0.20), p["fill"]
+        t["fill_hover_top"], t["fill_hover_bottom"] = mix(p["fill_hover"], "#000000", 0.20), p["fill_hover"]
+    else:
+        t["fill_top"], t["fill_bottom"] = p["fill"], mix(p["fill"], "#ffffff", 0.14)
+        t["fill_hover_top"], t["fill_hover_bottom"] = p["fill_hover"], mix(p["fill_hover"], "#ffffff", 0.14)
+    return t
+
+
+def glass_stylesheet(theme: str, accent: str | None = None) -> str:
+    """Cam görünümü açıkken ana stil sayfasının SONUNA eklenen kurallar.
+
+    Kapsüller (rol "glass") ve ayrıntı paneli kendi zeminini çizer (app/ui/glass.py): stil sayfası zemini saydam yapar.
+    Araç düğmeleri yumuşak kabartmalı (üstte açık, altta koyu kenar; hafif dikey ışık), basılıyken ve açıkken
+    (Ayrıntılar, tam ekran, döngü, hız, Sığdır/Doldur, galeri) içe göçük görünür. Yazı renkleri değişmez.
+    """
+    p = palette(theme, accent)
+    g = glass_tokens(theme, accent)
+
+    def raised(top: str, bottom: str) -> str:
+        return f"qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {top}, stop:1 {bottom})"
+
+    edges = (
+        f"border: 1px solid {g['btn_edge_side']}; border-top-color: {g['btn_edge_hi']}; "
+        f"border-bottom-color: {g['btn_edge_lo']};"
+    )
+    pressed = (
+        f"background: {raised(g['btn_press_top'], g['btn_press_bottom'])}; "
+        f"border: 1px solid {g['btn_edge_side']}; border-top-color: {g['btn_press_edge_hi']}; "
+        f"border-bottom-color: {g['btn_press_edge_lo']};"
+    )
+    active = (
+        f"background: {raised(g['active_top'], g['active_bottom'])}; border: 1px solid {p['accent_edge']}; "
+        f"border-top-color: {mix(p['accent_edge'], '#000000', 0.35)};"
+    )
+    active_hover = (
+        f"background: {raised(g['active_hover_top'], g['active_hover_bottom'])}; border: 1px solid {p['accent_edge']}; "
+        f"border-top-color: {mix(p['accent_edge'], '#000000', 0.35)};"
+    )
+    buttons = 'QPushButton[role="nav"], QPushButton[role="icon"]'
+    muted_rule = _strict_block(_base_stylesheet(theme, accent), 'QPushButton[role="icon"][muted="true"]')
+    return f"""
+        /* ---- cam görünümü ---- */
+        QFrame[role="glass"], QFrame#brandBar, QFrame#navBar, QFrame#fileChip {{
+            background: transparent;
+            border: none;
+        }}
+        QFrame#detailsPanel {{
+            background: transparent;
+            border: none;
+        }}
+        {buttons} {{
+            background: {raised(g['btn_top'], g['btn_bottom'])};
+            {edges}
+        }}
+        QPushButton[role="nav"]:hover, QPushButton[role="icon"]:hover {{
+            background: {raised(g['btn_hover_top'], g['btn_hover_bottom'])};
+            {edges}
+        }}
+        QPushButton[role="nav"]:pressed, QPushButton[role="icon"]:pressed {{ {pressed} }}
+        QPushButton#btnPrev, QPushButton#btnNext {{
+            background: {raised(g['btn_top'], g['btn_bottom'])};
+            {edges}
+        }}
+        QPushButton#btnPrev:hover, QPushButton#btnNext:hover {{
+            background: {raised(g['btn_hover_top'], g['btn_hover_bottom'])};
+            {edges}
+        }}
+        QPushButton#btnPrev:pressed, QPushButton#btnNext:pressed {{ {pressed} }}
+        QPushButton#btnPrev:disabled, QPushButton#btnNext:disabled, QPushButton[role="nav"]:disabled {{
+            background: transparent;
+            border: 1px solid {g['btn_edge_side']};
+        }}
+        QPushButton[role="icon"][noaudio="true"], QPushButton[role="icon"][noaudio="true"]:hover,
+        QPushButton[role="icon"][noaudio="true"]:pressed {{
+            background: transparent;
+            border: 1px dashed {g['btn_edge_hi']};
+        }}
+        {muted_rule}
+        QPushButton[role="icon"][muted="true"]:hover {{ border-top-color: {g['btn_edge_hi']}; }}
+        QPushButton[role="icon"][active="true"], QPushButton[role="icon"][active="true"]:pressed {{
+            {active}
+            color: {g['active_text']};
+        }}
+        QPushButton[role="icon"][active="true"]:hover {{
+            {active_hover}
+            color: {g['active_text']};
+        }}
+        QPushButton[role="nav"][active="true"], QPushButton[role="nav"][active="true"]:pressed {{
+            background: {raised(g['fill_top'], g['fill_bottom'])};
+            border: 1px solid {p['accent_edge']};
+            border-top-color: {mix(p['accent_edge'], '#000000', 0.35)};
+            color: {p['on_fill']};
+        }}
+        QPushButton[role="nav"][active="true"]:hover {{
+            background: {raised(g['fill_hover_top'], g['fill_hover_bottom'])};
+            border: 1px solid {p['accent_edge']};
+            border-top-color: {mix(p['accent_edge'], '#000000', 0.35)};
+            color: {p['on_fill']};
+        }}
+        QPushButton[role="sys"]:hover {{
+            background: {raised(g['sys_hover_top'], g['sys_hover_bottom'])};
+        }}
+        QPushButton[role="sys"]:pressed {{
+            background: {raised(g['btn_press_top'], g['btn_press_bottom'])};
+        }}
+        QPushButton[role="sys"][active="true"], QPushButton[role="sys"][active="true"]:pressed {{
+            background: {raised(g['active_top'], g['active_bottom'])};
+        }}
+        QPushButton[role="sys"][active="true"]:hover {{
+            background: {raised(g['active_hover_top'], g['active_hover_bottom'])};
+        }}
+        QPushButton#closeBtn:hover, QPushButton#detailsClose:hover {{
+            background: #ef4444;
+            color: white;
+        }}
+    """
+
+
+def _strict_block(qss: str, selector: str) -> str:
+    """`selector { ... }` kuralının tamamı (yoksa boş): cam kurallarından sonra yeniden yazılarak önceliği korunur."""
+    start = qss.find(f"{selector} {{")
+    if start < 0:
+        return ""
+    end = qss.find("}", start)
+    return qss[start:end + 1]
 
 
 # ---------------------------------------------------------------------------------------------------------------

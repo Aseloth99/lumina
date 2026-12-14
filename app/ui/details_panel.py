@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PyQt6.QtCore import QObject, QRunnable, QSize, QThreadPool, QUrl, Qt, pyqtSignal
+from PyQt6.QtCore import QObject, QRectF, QRunnable, QSize, QThreadPool, QUrl, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QDesktopServices, QPainter, QPainterPath, QPalette, QPen
 from PyQt6.QtWidgets import (
     QFrame,
@@ -127,6 +127,7 @@ class DetailsPanel(QFrame):
         self.setFixedWidth(320)
         self.setAutoFillBackground(True)
         self._dark = True
+        self._glass = False  # cam görünümü: zemin arkadaki fotoğrafın bulanık hâli (app/ui/glass.py)
         self._token = 0
         self._labels: dict[str, str] = {}
         self.lang: str | None = None  # ana pencere verir; tarih alanları dile göre biçimlenir
@@ -151,7 +152,7 @@ class DetailsPanel(QFrame):
         self.btn_close.setIconSize(QSize(14, 14))
         self.btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_close.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.btn_close.clicked.connect(self.closed.emit)
+        self.btn_close.clicked.connect(self.closed)  # sinyalden sinyale (C++): bağlı .emit Python nesnesi silinince çökertebilir
         header.addWidget(self.btn_close, 0, Qt.AlignmentFlag.AlignTop)
         layout.addLayout(header)
 
@@ -204,6 +205,53 @@ class DetailsPanel(QFrame):
         self.body.setAutoFillBackground(False)
         self.update()
 
+    def set_glass_look(self, on: bool) -> None:
+        """Cam görünümü: düz panel zemini yerine cam (stil sayfası zemini saydam yapar); kapalıyken eski panel."""
+        self._glass = bool(on)
+        self.setAutoFillBackground(not self._glass)
+        self._restyle_cards()
+        self.update()
+
+    def _card_colors(self) -> tuple[str, str]:
+        """(kart zemini, kart kenarı). Camda kartlar yazıyla ters yönde örtülür (koyu temada koyu, açıkta açık): kart
+        üstündeki yazıların kontrastı camınkinden düşük olamaz."""
+        if self._glass:
+            from app.resources import theme
+
+            tokens = theme.glass_tokens("dark" if self._dark else "light", theme.active_accent())
+            return tokens["card"], tokens["card_edge"]
+        dark = self._dark
+        return (
+            "rgba(255, 255, 255, 0.04)" if dark else "rgba(0, 0, 0, 0.03)",
+            "rgba(255, 255, 255, 0.08)" if dark else "rgba(0, 0, 0, 0.07)",
+        )
+
+    @staticmethod
+    def _card_qss(bg: str, edge: str) -> str:
+        return f"QFrame#detailsCard {{  background: {bg};  border: 1px solid {edge};  border-radius: 8px;}}"
+
+    def _restyle_cards(self) -> None:
+        """Görünüm değişince var olan kartlar ve ayırıcı çizgiler yeni renge geçer."""
+        bg, edge = self._card_colors()
+        self._style_hist_card()
+        for card in self.body.findChildren(QFrame, "detailsCard"):
+            if card is not self.hist_card:
+                card.setStyleSheet(self._card_qss(bg, edge))
+        for sep in self.body.findChildren(QFrame, "detailsSep"):
+            sep.setStyleSheet(f"background: {edge}; border: none;")
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        if self._glass:
+            from app.ui.glass import backdrop_for, capsule_path, paint_glass
+
+            backdrop = backdrop_for(self)
+            if backdrop is not None and backdrop.enabled:
+                painter = QPainter(self)
+                rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+                paint_glass(painter, self, capsule_path(rect, 14.0), backdrop)
+                painter.end()
+        super().paintEvent(event)
+
     def _colors(self) -> dict:
         """Panel renkleri: nötr gri palet + seçili vurgu (başlıklar vurgu renginde, 4,5:1 okunur)."""
         from app.resources import theme
@@ -227,11 +275,11 @@ class DetailsPanel(QFrame):
         self.hist_card.setVisible(bool(data))
 
     def _style_hist_card(self) -> None:
-        dark = self._dark
+        bg, edge = self._card_colors()
         self.hist_card.setStyleSheet(
             "QFrame#detailsCard {"
-            f" background: {'rgba(255, 255, 255, 0.04)' if dark else 'rgba(0, 0, 0, 0.03)'};"
-            f" border: 1px solid {'rgba(255, 255, 255, 0.08)' if dark else 'rgba(0, 0, 0, 0.07)'};"
+            f" background: {bg};"
+            f" border: 1px solid {edge};"
             " border-radius: 8px; }"
         )
         self.hist_title.setText(self._labels.get("sec_histogram", "Histogram"))
@@ -273,21 +321,13 @@ class DetailsPanel(QFrame):
     def _create_section_card(self, sec_key: str, keys: list[str], data: dict[str, str]) -> QFrame:
         card = QFrame()
         card.setObjectName("detailsCard")
-        is_dark = self._dark
-        card_bg = "rgba(255, 255, 255, 0.04)" if is_dark else "rgba(0, 0, 0, 0.03)"
-        border_col = "rgba(255, 255, 255, 0.08)" if is_dark else "rgba(0, 0, 0, 0.07)"
+        card_bg, border_col = self._card_colors()
         colors = self._colors()
         title_col = colors["accent_text"]
         key_col = colors["text_muted"]
         val_col = colors["text"]
 
-        card.setStyleSheet(
-            f"QFrame#detailsCard {{"
-            f"  background: {card_bg};"
-            f"  border: 1px solid {border_col};"
-            f"  border-radius: 8px;"
-            f"}}"
-        )
+        card.setStyleSheet(self._card_qss(card_bg, border_col))
         card_lay = QVBoxLayout(card)
         card_lay.setContentsMargins(10, 8, 10, 10)
         card_lay.setSpacing(6)
@@ -302,6 +342,7 @@ class DetailsPanel(QFrame):
 
         # Separator line
         sep = QFrame()
+        sep.setObjectName("detailsSep")
         sep.setFixedHeight(1)
         sep.setStyleSheet(f"background: {border_col}; border: none;")
         card_lay.addWidget(sep)

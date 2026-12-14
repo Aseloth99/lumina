@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (
 from app.resources import theme as theme_mod
 from app.resources.locales import t
 from app.ui.drops import FileDropMixin
+from app.ui.glass import GlassFrame
 
 
 def polish(widget: QWidget) -> None:
@@ -141,7 +142,7 @@ class Toast(QObject):
     def __init__(self, owner: QWidget) -> None:
         super().__init__(owner)
         self._host = OverlayHost(owner)
-        self._chip = QFrame()
+        self._chip = GlassFrame()
         self._chip.setObjectName("toastChip")
         self._chip.setProperty("role", "glass")
         self._host.adopt(self._chip)
@@ -304,7 +305,6 @@ class Stage(FileDropMixin, QWidget):
             chip = getattr(self, "file_chip", None)
             busy = getattr(self, "busy_chip", None)
             inset = 14
-            side = getattr(self, "chrome_side", "right")
 
             stage_w = self.width()
             stage_h = self.height()
@@ -333,47 +333,40 @@ class Stage(FileDropMixin, QWidget):
                 oy = max(6, origin.y() - 40)
 
 
-            if brand_bar is not None and win is not None and hasattr(win, "_fit_brand_text"):
-                win._fit_brand_text(stage_w)
-            if brand_bar is not None and not brand_bar.isHidden():
-                max_brand_w = max(260, stage_w // 2)
-                brand_bar.setMaximumWidth(max_brand_w)
-                brand_bar.adjustSize()
-                brand_w = min(max(brand_bar.sizeHint().width() + 6, 180), max_brand_w)
-                brand_bar.setFixedWidth(brand_w)
-                brand_bar.setFixedHeight(36)
-                brand_bar.move(ox + inset, oy)
-                brand_bar.raise_()
-            if nav is not None and not nav.isHidden():
-                max_nav_w = max(160, stage_w - inset * 2)
-                nav.setMaximumWidth(max_nav_w)
+            if win is not None and hasattr(win, "plan_top_chrome") and nav is not None and brand_bar is not None:
+                # Kapsüller fotoğraf sütununda (ayrıntı paneli açıkken onun solunda): birbirine ya da panele taşmaz;
+                # yer daraldıkça ad kısalır, marka kısalır/gizlenir, en son ad gizlenir (MainWindow.plan_top_chrome).
+                nav.setMaximumWidth(max(160, stage_w - inset * 2))
                 nav.adjustSize()
-                target_w = min(max(nav.sizeHint().width() + 4, 150), max_nav_w)
-                nav.setFixedWidth(target_w)
+                nav_w = min(max(nav.sizeHint().width() + 4, 150), max(0, stage_w - inset * 2))
+                plan = win.plan_top_chrome(ox + inset, ox + stage_w - inset, nav_w, brand_pad=6, brand_min=180)
+                nav.setFixedWidth(plan["nav_w"])
                 nav.setFixedHeight(36)
-                if side == "left":
-                    x = inset
-                else:
-                    x = max(inset, stage_w - target_w - inset)
-                nav.move(ox + x, oy)
+                nav.move(plan["nav_x"], oy)
                 nav.raise_()
-            lbl_name = getattr(win, "lbl_filename", None)
-            if chip is not None and lbl_name is not None and not lbl_name.text():
-                chip.hide()  # dosya adı yokken boş kapsül asla görünmesin
-            if chip is not None and (not chip.isHidden() or (win is not None and getattr(win, "current_idx", -1) >= 0 and bool(getattr(win, "image_files", [])))):
-                if win is not None and hasattr(win, "_fit_chip_x"):
-                    gap = 10
-                    lo = (brand_bar.geometry().right() + 1 + gap) if brand_bar is not None and not brand_bar.isHidden() else ox + inset
-                    hi = (nav.x() - gap) if nav is not None and not nav.isHidden() else ox + stage_w - inset
-                    chip_x, chip_w = win._fit_chip_x(lo, hi, ox + stage_w // 2)
-                    chip.setFixedHeight(36)
-                    chip.setGeometry(chip_x, oy, chip_w, 36)
+                if plan["brand"] is not None:
+                    brand_bar.setMaximumWidth(16777215)
+                    brand_bar.setFixedWidth(plan["brand"][1])
+                    brand_bar.setFixedHeight(36)
+                    brand_bar.move(ox + inset, oy)
+                    brand_bar.show()
+                    brand_bar.raise_()
                 else:
-                    chip.setMaximumWidth(max(140, stage_w // 2))
-                    chip.adjustSize()
-                    chip.setFixedHeight(36)
-                    chip.move(ox + max(inset, (stage_w - chip.width()) // 2), oy)
-                chip.raise_()
+                    brand_bar.hide()
+                if chip is not None:
+                    if plan["chip"] is not None:
+                        chip_lo, chip_hi = plan["chip"]
+                        chip_x, chip_w = win._fit_chip_x(chip_lo, chip_hi, ox + stage_w // 2)
+                        chip.setFixedHeight(36)
+                        chip.setGeometry(chip_x, oy, chip_w, 36)
+                        chip.show()
+                        chip.raise_()
+                    else:
+                        chip.hide()  # dosya adı yok ya da sığmıyor: boş/kesik kapsül asla görünmesin
+            if win is not None and hasattr(win, "schedule_window_dock_sync"):
+                # Fotoğraf sütunu değiştiyse alt çubuk yeniden yerleşir/sığdırılır. Ertelenir: burası bir yerleşim
+                # geçişinin içinde de çalışır (o yerleşimi değiştirmek güvenli değil).
+                win.schedule_window_dock_sync()
             if busy is not None and not busy.isHidden():
                 busy.adjustSize()
                 busy.move(

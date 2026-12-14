@@ -78,6 +78,8 @@ class PhotoCanvas(FileDropMixin, QGraphicsView):
     # Yeni görüntü ekrana ilk kez çizildi (boyama bittikten sonra, olay döngüsünün sonraki turunda).
     # Ana pencere ilk kareyi geciktirmemesi gereken yan işleri (şerit, ön yükleme, Live araması) buna bağlar.
     frame_shown = pyqtSignal()
+    # Gösterilen görüntü değişti (yeni dosya, daha iyi sürüm, temizlendi): cam görünümünün küçük kopyası yenilenir.
+    image_changed = pyqtSignal()
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -118,6 +120,7 @@ class PhotoCanvas(FileDropMixin, QGraphicsView):
         self.viewport().installEventFilter(self)
         self._drop_handler = None
         self._movie = None
+        self._gif_first = False
         self._announce_frame = False
         # Tuvale ait zamanlayıcı: tuval silinirse bekleyen bildirim de onunla gider (çağrı boşa düşmez).
         self._frame_timer = QTimer(self)
@@ -335,6 +338,7 @@ class PhotoCanvas(FileDropMixin, QGraphicsView):
         self.fit_in_window()
         if snapshot is not None:
             self._start_crossfade(snapshot)
+        self.image_changed.emit()
 
     def stop_gif(self) -> None:
         movie = getattr(self, "_movie", None)
@@ -351,6 +355,9 @@ class PhotoCanvas(FileDropMixin, QGraphicsView):
         movie.setCacheMode(QMovie.CacheMode.CacheNone)
         movie.frameChanged.connect(self._on_gif_frame)
         self._movie = movie
+        # İlk kare, önceki görüntüyle aynı boyda olsa da "görüntü değişti" der (cam zemini eski görüntüde kalmasın);
+        # sonraki kareler demez (hareketli GIF kare kare bulanıklaştırılmaz).
+        self._gif_first = True
         movie.start()
         self._on_gif_frame()
 
@@ -372,8 +379,13 @@ class PhotoCanvas(FileDropMixin, QGraphicsView):
             self.pixmap_item.setTransformOriginPoint(self.pixmap_item.boundingRect().center())
             self._scene.addItem(self.pixmap_item)
             self.fit_in_window()
+            self._gif_first = False
+            self.image_changed.emit()
             return
         self.pixmap_item.setPixmap(pix)
+        if self._gif_first:
+            self._gif_first = False
+            self.image_changed.emit()
 
     def clear_image(self) -> None:
         self._end_crossfade()
@@ -386,6 +398,7 @@ class PhotoCanvas(FileDropMixin, QGraphicsView):
         self.resetTransform()
         self._rotation = 0
         self._fitted = True
+        self.image_changed.emit()
 
     def rotate_step(self, degrees: int) -> None:
         self._rotation = (self._rotation + degrees) % 360

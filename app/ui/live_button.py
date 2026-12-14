@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import (
     QColor,
     QConicalGradient,
@@ -232,9 +232,41 @@ class GlassOrb(QPushButton):
         else:
             fill = _accent_color("accent", 255 if hover else 245)
 
+        from app.ui.glass import glass_active
+
+        soft = glass_active(self)
+        if soft and not playing:
+            # cam görünümü: yumuşak kabartma — altta sağa düşen yumuşak gölge
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(0, 0, 0, 60))
+            painter.drawEllipse(box.translated(0.6, 1.3))
+
         painter.setPen(QPen(QColor(255, 255, 255, 90 if hover else 50), 1.4))
         painter.setBrush(fill)
         painter.drawEllipse(box)
+
+        if soft:
+            clip = QPainterPath()
+            clip.addEllipse(box)
+            painter.save()
+            painter.setClipPath(clip)
+            painter.setPen(Qt.PenStyle.NoPen)
+            light = QLinearGradient(box.topLeft(), box.bottomRight())
+            if playing:
+                # basılı (oynuyor): içe göçük — üstte iç gölge, altta ince ışık
+                light.setColorAt(0.0, QColor(0, 0, 0, 70))
+                light.setColorAt(0.42, QColor(0, 0, 0, 0))
+                light.setColorAt(0.80, QColor(255, 255, 255, 0))
+                light.setColorAt(1.0, QColor(255, 255, 255, 46))
+            else:
+                # kabartma: sol üstte ışık, sağ altta hafif gölge
+                light.setColorAt(0.0, QColor(255, 255, 255, 64))
+                light.setColorAt(0.40, QColor(255, 255, 255, 0))
+                light.setColorAt(0.75, QColor(0, 0, 0, 0))
+                light.setColorAt(1.0, QColor(0, 0, 0, 44))
+            painter.setBrush(light)
+            painter.drawEllipse(box)
+            painter.restore()
 
         ring = QRectF(box).adjusted(5.0, 5.0, -5.0, -5.0)
         painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -274,16 +306,28 @@ class BottomDock(QFrame):
     - Şerit kapalı: Kompakt, ekranın ortasında tek araç kutusu.
     - Şerit açık: Yan yana ikiye bölünür (sol yarı araçlar, sağ yarı film şeridi).
     - Oynatma butonu üst bara yuvarlak kavisle (radius notch) bağlanır.
+    - Düğmeler hiçbir genişlikte kırpılmaz: yer yetmezse en az önemli düğmeler (set_optional_groups) gizlenir.
     """
+
+    relayout_requested = pyqtSignal()  # düğme kümesinin genişliği dışarıdan değişti (ör. video düğmeleri göründü)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("bottomDock")
+        self._optional: list[list[QWidget]] = []  # en az önemliden başlayarak gizlenebilecek düğme grupları
+        self._wanted: dict = {}  # uygulamanın isteği (ör. şerit düğmesi yalnızca çok dosyada)
+        self._collapsed: set = set()  # yer olmadığı için şimdi gizli olanlar
+        self._fitting = False
+        self._relayout_timer = QTimer(self)
+        self._relayout_timer.setSingleShot(True)
+        self._relayout_timer.setInterval(0)
+        self._relayout_timer.timeout.connect(self._emit_relayout)  # `relayout_requested.emit` DEĞİL: aşağıya bakın
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAutoFillBackground(False)
         self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Maximum)
         self._glass = QColor(14, 14, 14, 215)
         self._border = QColor(255, 255, 255, 28)
+        self._glass_look = False  # cam görünümü: zemin arkadaki fotoğrafın bulanık hâli (app/ui/glass.py)
         self.orb: GlassOrb | None = None
         self.filmstrip: QWidget | None = None
         self._split = False
@@ -400,9 +444,109 @@ class BottomDock(QFrame):
         self.lbl_pos.setText(_fmt_ms(pos_ms))
         self.lbl_dur.setText(_fmt_ms(dur_ms))
 
+    # -- sığdırma: düğmeler kırpılmaz, yer yoksa en az önemlileri gizlenir
+    def set_optional_groups(self, groups) -> None:
+        """Yer yetmediğinde gizlenebilecek düğme grupları, en az önemliden en önemliye (bir grup birlikte gizlenir,
+        ör. yakınlaştır/uzaklaştır). Her satır (düğmeler, arama çubuğu satırı) yalnızca kendisi sığmıyorsa küçülür."""
+        self._optional = [list(group) for group in groups]
+        self._wanted = {w: not w.isHidden() for group in self._optional for w in group}
+        self._collapsed = set()
+
+    def set_wanted(self, widget: QWidget, wanted: bool) -> None:
+        """Uygulamanın görünürlük isteği; yer yoksa düğme yine gizli kalır (bir sonraki sığdırmada gelir)."""
+        self._wanted[widget] = bool(wanted)
+        if not wanted:
+            self._collapsed.discard(widget)
+        self._fitting = True
+        try:
+            widget.setVisible(bool(wanted) and widget not in self._collapsed)
+        finally:
+            self._fitting = False
+        self._relayout_timer.start()
+
+    def collapsed(self) -> list[QWidget]:
+        return [w for group in self._optional for w in group if w in self._collapsed]
+
+    def watch_items(self) -> None:
+        """Düğme kümesindeki ve arama satırındaki parçaların görünürlüğü başka yerden değişirse yeniden sığdır."""
+        for host in (self.cluster, self.seek_row):
+            for child in host.findChildren(QWidget, options=Qt.FindChildOption.FindDirectChildrenOnly):
+                child.installEventFilter(self)
+
+    def eventFilter(self, obj, event):  # noqa: N802
+        if not self._fitting and event.type() in (QEvent.Type.ShowToParent, QEvent.Type.HideToParent):
+            self._relayout_timer.start()
+        return super().eventFilter(obj, event)
+
+    def _emit_relayout(self) -> None:
+        """Zamanlayıcı yuvası. `timeout.connect(self.relayout_requested.emit)` süreci çökertiyordu: bağlı sinyalin
+        `emit`'i bu Python nesnesini SAYMADAN (ödünç işaretçiyle) tutar. Kapatılan pencerenin Python sarmalayıcıları,
+        C++ parçaları deleteLater'ı beklerken çöp toplayıcıyla silinebilir; bekleyen zamanlayıcı sonra silinmiş
+        nesne üzerinden yayınlıyordu (PyQt AttributeError -> qFatal 0xC0000409 ya da erişim ihlali). PyQt bağlı
+        yöntemi zayıf başvuruyla tutar: sarmalayıcı gidince çağrı sessizce atlanır."""
+        self.relayout_requested.emit()
+
+    @staticmethod
+    def _item_width(widget: QWidget, spacing: int) -> int:
+        hint = widget.sizeHint().expandedTo(widget.minimumSize()).boundedTo(widget.maximumSize())
+        return max(0, hint.width()) + spacing
+
+    def _row_widths(self) -> tuple[int, int]:
+        """(düğme satırı, arama satırı) gereken genişlik: istenen her düğme görünseydi (gizlenenler dahil)."""
+        box_sp = max(0, self.box.spacing())
+        seek_sp = max(0, self._seek_layout.spacing())
+        row = self.cluster.sizeHint().width()
+        seek = self.seek_row.minimumSizeHint().width() if self.seek_row.isVisibleTo(self) else 0
+        for w in self._collapsed:
+            if w.parentWidget() is self.cluster:
+                row += self._item_width(w, box_sp)
+            elif seek and w.parentWidget() is self.seek_row:
+                seek += self._item_width(w, seek_sp)
+        return row + 28, (seek + 28 if seek else 0)
+
+    def natural_width(self) -> int:
+        """Hiçbir düğme gizlenmeseydi gereken genişlik (dosya şeridi hariç)."""
+        row, seek = self._row_widths()
+        return max(row, seek)
+
+    def fit_items(self, limit: int) -> None:
+        """`limit` genişliğe sığmayan satırdan, en az önemli gruptan başlayarak düğme gizle; yer açılınca geri getir."""
+        row, seek = self._row_widths()
+        box_sp = max(0, self.box.spacing())
+        seek_sp = max(0, self._seek_layout.spacing())
+        target: set = set()
+        for group in self._optional:
+            if row <= limit and seek <= limit:
+                break
+            members = [w for w in group if self._wanted.get(w, True)]
+            in_row = [w for w in members if w.parentWidget() is self.cluster]
+            in_seek = [w for w in members if w.parentWidget() is self.seek_row]
+            if in_row and row > limit:
+                target.update(in_row)
+                row -= sum(self._item_width(w, box_sp) for w in in_row)
+            if in_seek and seek and seek > limit:
+                target.update(in_seek)
+                seek -= sum(self._item_width(w, seek_sp) for w in in_seek)
+        if target == self._collapsed:
+            return
+        self._fitting = True
+        try:
+            for group in self._optional:
+                for w in group:
+                    show = self._wanted.get(w, True) and w not in target
+                    if w.isHidden() == show:
+                        w.setVisible(show)
+            self._collapsed = target
+            self.cluster.setMinimumWidth(0)
+            self.cluster.adjustSize()
+        finally:
+            self._fitting = False
+
     def update_dock_geometry(self, window_width: int) -> None:
         """Pencere genişliğine ve içerik miktarına göre dock boyutunu ayarla."""
-        max_dock_w = min(2200 if window_width >= 2560 else 1280, max(360, window_width - 32))
+        # Taşıyıcının iki yanındaki 10 px pay + 4 px: dock taşıyıcısından taşmaz (düğmeler kırpılmaz).
+        max_dock_w = min(2200 if window_width >= 2560 else 1280, max(360, window_width - 24))
+        self.fit_items(max_dock_w)
         is_video = bool(self._is_video or (self.seek is not None and self.seek.isVisible()))
 
         split_active = self._split
@@ -485,6 +629,10 @@ class BottomDock(QFrame):
         self.lbl_dur.setStyleSheet(f"color: {time_color}; font-size: 10px; font-weight: 600; background: transparent;")
         self.update()
 
+    def set_glass_look(self, on: bool) -> None:
+        self._glass_look = bool(on)
+        self.update()
+
     def sync_orb(self, visible: bool) -> None:
         if self.orb is not None:
             self.orb.setVisible(visible)
@@ -544,6 +692,15 @@ class BottomDock(QFrame):
             path.closeSubpath()
         else:
             path.addRoundedRect(card, r, r)
+
+        if self._glass_look:
+            from app.ui.glass import backdrop_for, paint_glass
+
+            backdrop = backdrop_for(self)
+            if backdrop is not None and backdrop.enabled:
+                # dış gölgeyi sarmalayıcı (dock_wrap) çizer; kart arkadaki fotoğrafın bulanık hâli
+                paint_glass(painter, self, path, backdrop)
+                return
 
         light_glass = self._glass.lightness() > 128
 

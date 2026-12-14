@@ -159,7 +159,7 @@ class UpdateService(QObject):
         self.checker.update_available.connect(self._on_available)
         self.checker.check_complete.connect(self._on_check_complete)
         self.checker.check_failed.connect(self._on_check_failed)
-        self.checker.notice_received.connect(self.notice_received.emit)
+        self.checker.notice_received.connect(self.notice_received)  # sinyalden sinyale (C++), bağlı .emit değil
         self.installer.download_progress.connect(self._on_progress)
         self.installer.download_complete.connect(self._on_complete)
         self.installer.download_failed.connect(self._on_failed)

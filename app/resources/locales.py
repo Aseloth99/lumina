@@ -322,6 +322,11 @@ LOCALES = {
         "tab_about": "Hakkında",
         "settings_lang_desc": "Uygulama dilini değiştirin.",
         "settings_theme_desc": "Arayüz temasını belirleyin.",
+        "glass_look": "Cam Görünümü",
+        "glass_look_desc": (
+            "Araç çubukları, kontrol çubuğu ve ayrıntı paneli arkalarındaki fotoğrafı buzlu cam gibi gösterir. "
+            "Kapalıyken düz görünüm."
+        ),
         "settings_autoplay_desc": (
             "Oklarla gezinirken gelen videoda ilk 3 saniye, video bitince ve 10 saniyeden kısa videolarda ← / → dosya "
             "değiştirir, arada sarar. "
@@ -680,6 +685,11 @@ LOCALES = {
         "tab_about": "About",
         "settings_lang_desc": "Change application language.",
         "settings_theme_desc": "Choose interface theme.",
+        "glass_look": "Glass Look",
+        "glass_look_desc": (
+            "Toolbars, the control bar and the details panel show the photo behind them like frosted glass. "
+            "Off: the flat look."
+        ),
         "settings_autoplay_desc": (
             "While browsing with the arrows, ← / → change files in the first 3 seconds of a video, after it ends and "
             "in videos shorter than 10 seconds, and seek in between. Shift+← / → always seek; A / D always move."

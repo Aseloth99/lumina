@@ -12,11 +12,12 @@ from __future__ import annotations
 
 from PyQt6.QtCore import QRect, QRectF, Qt, QTimer
 from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
-from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QWidget
+from PyQt6.QtWidgets import QHBoxLayout, QLabel, QWidget
 
 from app.resources import theme as theme_mod
 from app.ui.chrome_widgets import OverlayHost
 from app.ui.fade import WindowFader
+from app.ui.glass import GlassFrame
 
 OSD_HOLD_MS = 900
 
@@ -33,7 +34,7 @@ class Osd:
     def __init__(self, owner: QWidget) -> None:
         self._host = OverlayHost(owner)
         _click_through(self._host)
-        self._chip = QFrame()
+        self._chip = GlassFrame()
         self._chip.setObjectName("osdChip")
         self._chip.setProperty("role", "glass")
         row = QHBoxLayout(self._chip)
