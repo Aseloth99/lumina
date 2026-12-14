@@ -227,13 +227,43 @@ you to confirm "Install Anyway".
 Installing an update in place works only in the packaged `Lumina.exe` on Windows. On other systems the update dialog offers to open the
 download page instead, and running from source cannot install updates.
 
+## Command line (for scripts and AI)
+
+`Lumina.exe --cli <command>` reads file details without opening a window, for scripts and AI agents. It writes JSON Lines to
+stdout (progress lines, then one result line `{"ok": true, ...}` or `{"ok": false, "error": {"code", "message"}}`) and exits with
+0 (success), 1 (the job failed) or 2 (wrong usage). Apart from `open`, which opens a viewer window on purpose, there is no window,
+tray icon, update check, "Open with" registration or setting change, and it also works while Lumina is open.
+
+| Command | What it does |
+|---|---|
+| `info <file>` | Type, size, dimensions, duration and frame rate (videos), EXIF summary (camera, lens, date taken, ISO, aperture, exposure, focal length, flash, colour space, GPS) and the Live Photo pair: embedded video or a video with the same name next to it. Only reads the file. |
+| `formats` | The image and video extensions Lumina opens. |
+| `open <file>` | Shows the file (or folder) in a new Lumina window, as a double-click in File Explorer does, and returns its process id. The only command that opens a window. |
+| `help [command]`, `version` | Every command, option and example as JSON; the version. |
+
+```powershell
+Lumina.exe --cli info "C:\Photos\IMG_1234.HEIC" | ConvertFrom-Json
+Lumina.exe --cli formats --out formats.json
+```
+
+`--result FILE` (or `--out FILE`) also writes the result line to a file. The fast-start launcher passes the output handles and the
+exit code of the app through unchanged; from a terminal both attach to its console. Relative paths are resolved against the current
+folder. `Lumina.exe` is a windowed program: cmd.exe and Windows PowerShell wait for it only when its output is piped or redirected
+(or with `start /wait`). If the caller ends the launcher (for example after a timeout), the command stops with
+`error.code` `cancelled`.
+The first command after Lumina.exe is downloaded or updated unpacks the program once (several seconds; a progress line
+`{"event": "progress", "stage": "unpacking"}` comes first); later commands start in about a second. `info` reads only file
+headers: width and height are as shown on screen (EXIF orientation applied), and nothing is decoded.
+
 ## Architecture
 
 ```
 lumina/
 ├── app/
 │   ├── main.py              entry point (QApplication, update boot, window spawn)
+│   ├── cli.py               command line (--cli): info, formats, open; runs before any window code
 │   ├── core/                logic without widgets (most of it has no Qt dependency)
+│   │   ├── cli_io.py        shared command-line plumbing (JSON Lines, exit codes, console, Ctrl+C)
 │   │   ├── matcher.py       photo <-> video resolution, folder listing, ID-based merge
 │   │   ├── protocols.py     Samsung / Motion Photo v2 / Google v1 / HEIC / .livp offsets
 │   │   ├── motion_parser.py embedded MP4 extraction to temp files

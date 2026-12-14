@@ -80,6 +80,12 @@ def _bootstrap() -> None:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "--cli":
+        # Komut satırı (app/cli.py): pythonw'ye yeniden başlatma, bağımlılık denetimi ve çökme günlüğü yok; çağıranın
+        # stdout'una yazar ve çıkış kodunu döndürür.
+        from app.cli import main as _cli_main
+
+        raise SystemExit(_cli_main(sys.argv[2:]))
     _bootstrap()
     from app.core import startup_trace
 

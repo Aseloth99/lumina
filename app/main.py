@@ -23,6 +23,13 @@ os.environ.setdefault("QT_MEDIA_BACKEND", "ffmpeg")
 if sys.platform == "win32":
     os.environ.setdefault("QT_FFMPEG_DECODING_HW_DEVICE_TYPES", "d3d11va,dxva2,cuda,qsv")
 
+if len(sys.argv) > 1 and sys.argv[1] == "--cli":
+    # Komut satırı (betikler ve yapay zekâ için, app/cli.py): Qt arayüzü, Katılımsız kurulum, güncelleme izi ve
+    # QApplication yüklenmeden; pencere/tepsi/kayıt defteri yok. (`python -m app` de buradan geçer.)
+    from app.cli import main as _cli_main
+
+    raise SystemExit(_cli_main(sys.argv[2:]))
+
 from PyQt6.QtCore import QTimer
 from PyQt6.QtGui import QFont, QFontDatabase, QIcon
 from PyQt6.QtWidgets import QApplication

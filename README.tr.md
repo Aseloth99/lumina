@@ -224,13 +224,42 @@ onayınızı bekler.
 Güncellemeyi yerinde kurma yalnızca Windows'ta paketlenmiş `Lumina.exe` içinde çalışır. Diğer sistemlerde güncelleme penceresi bunun yerine
 indirme sayfasını açmayı önerir; kaynaktan çalışırken güncelleme kurulamaz.
 
+## Komut satırı (betikler ve yapay zekâ için)
+
+`Lumina.exe --cli <komut>`, betikler ve yapay zekâ ajanları için pencere açmadan dosya ayrıntılarını okur. stdout'a JSON Lines yazar
+(ilerleme satırları, sonra tek bir sonuç satırı: `{"ok": true, ...}` ya da `{"ok": false, "error": {"code", "message"}}`) ve
+0 (başarılı), 1 (iş başarısız) ya da 2 (yanlış kullanım) koduyla çıkar. Bilerek görüntüleyici penceresi açan `open` dışında
+pencere, tepsi simgesi, güncelleme denetimi, "Birlikte Aç" kaydı ve ayar değişikliği yoktur; Lumina açıkken de çalışır.
+
+| Komut | Ne yapar |
+|---|---|
+| `info <dosya>` | Tür, boyut, ölçüler, süre ve kare hızı (video), EXIF özeti (kamera, lens, çekim tarihi, ISO, diyafram, pozlama, odak uzaklığı, flaş, renk alanı, GPS) ve Canlı Fotoğraf eşi: gömülü video ya da yanında aynı adlı video. Dosyayı yalnızca okur. |
+| `formats` | Lumina'nın açtığı görüntü ve video uzantıları. |
+| `open <dosya>` | Dosyayı (ya da klasörü), Dosya Gezgini'nde çift tıklamadaki gibi yeni bir Lumina penceresinde açar ve süreç numarasını verir. Pencere açan tek komuttur. |
+| `help [komut]`, `version` | Tüm komutlar, seçenekler ve örnekler JSON olarak; sürüm. |
+
+```powershell
+Lumina.exe --cli info "C:\Fotoğraflar\IMG_1234.HEIC" | ConvertFrom-Json
+Lumina.exe --cli formats --out formats.json
+```
+
+`--result DOSYA` (ya da `--out DOSYA`) sonuç satırını bir dosyaya da yazar. Hızlı açılış başlatıcısı çıktı tanıtıcılarını ve
+uygulamanın çıkış kodunu aynen geçirir; terminalden çağrıda ikisi de o konsola bağlanır. Göreli yollar geçerli klasöre göre çözülür.
+`Lumina.exe` pencereli bir programdır: cmd.exe ve Windows PowerShell onu yalnızca çıktısı borulandığında ya da yönlendirildiğinde
+(ya da `start /wait` ile) bekler. Çağıran başlatıcıyı sonlandırırsa (ör. zaman aşımında) komut `error.code` `cancelled` ile durur.
+Lumina.exe indirildikten ya da güncellendikten sonraki ilk komut programı bir kez açar (birkaç saniye; önce
+`{"event": "progress", "stage": "unpacking"}` satırı gelir); sonraki komutlar yaklaşık bir saniyede başlar. `info` yalnızca
+dosya başlıklarını okur: genişlik ve yükseklik ekranda göründüğü gibidir (EXIF yönü uygulanır), hiçbir şey çözülmez.
+
 ## Mimari
 
 ```
 lumina/
 ├── app/
 │   ├── main.py              giriş noktası (QApplication, güncelleme önyüklemesi, pencere)
+│   ├── cli.py               komut satırı (--cli): info, formats, open; pencere kodundan önce çalışır
 │   ├── core/                pencere öğesi içermeyen mantık (çoğunda Qt bağımlılığı yok)
+│   │   ├── cli_io.py        ortak komut satırı altyapısı (JSON Lines, çıkış kodları, konsol, Ctrl+C)
 │   │   ├── matcher.py       fotoğraf <-> video çözümü, klasör listesi, kimlikle birleştirme
 │   │   ├── protocols.py     Samsung / Hareketli Fotoğraf v2 / Google v1 / HEIC / .livp ofsetleri
 │   │   ├── motion_parser.py gömülü MP4'ü geçici dosyaya çıkarma

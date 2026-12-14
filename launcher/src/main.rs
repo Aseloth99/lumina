@@ -50,10 +50,282 @@ struct Trailer {
 }
 
 fn main() {
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if is_cli(&args) {
+        std::process::exit(cli_main(&args));
+    }
     let result = std::env::current_exe().map_err(|e| e.to_string()).and_then(|exe| run(&exe));
     if let Err(e) = result {
         message_box(&format!("Lumina başlatılamadı.\nLumina could not start.\n\n{e}"));
         std::process::exit(1);
+    }
+}
+
+// --- Komut satırı (`Lumina.exe --cli ...`, betikler ve yapay zekâ için) -----------------------------------------------
+//
+// Uygulama (Python) stdout'una JSON satırları yazar. Başlatıcı: (1) çağıranın verdiği std tanıtıcılarını (boru/dosya ya
+// da hiç) uygulamaya AYNEN geçirir, (2) uygulamayı bekler ve onun çıkış kodunu döndürür, (3) terminalden çağrıldıysa
+// üst konsola bağlanır (uygulama da `AttachConsole(ATTACH_PARENT_PROCESS)` ile buraya, yani aynı konsola bağlanır) ve
+// Ctrl+C / Ctrl+Break'i yok sayar: onları uygulama işler ("cancelled" sonuç satırı), başlatıcı da sonucu bekler.
+// Mesaj kutusu, `--wait-pid` ayıklaması, eski sürüm klasörü temizliği ve öne getirme izni yoktur. Açılamazsa tek bir
+// JSON hata satırı yazılır.
+
+const CLI_FLAG: &str = "--cli";
+/// Başlatıcının kendi ilerleme satırı: uygulama açılırken (sürüm başına bir kez, birkaç saniye).
+const UNPACKING_LINE: &str = "{\"event\":\"progress\",\"stage\":\"unpacking\"}\n";
+
+/// Komut satırında başlatıcının yaptığı işler (çağıran çıktıyı ve Ctrl+C'yi bunlara göre ayarlar).
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum CliEvent {
+    /// Uygulama açılıyor: birkaç saniye sürer, Ctrl+C başlatıcıyı durdurabilir (yarım klasör sonra silinir).
+    Unpacking,
+    /// Uygulama başlatılmak üzere: bundan sonra Ctrl+C'yi uygulama işler, başlatıcı onun sonucunu bekler.
+    Starting,
+}
+
+fn is_cli(args: &[OsString]) -> bool {
+    args.first().is_some_and(|a| a == CLI_FLAG)
+}
+
+fn cli_main(args: &[OsString]) -> i32 {
+    let had_stdout = console::prepare_for_cli();
+    let mut events = |event: CliEvent| match event {
+        CliEvent::Unpacking => console::write_line(UNPACKING_LINE, had_stdout),
+        CliEvent::Starting => console::ignore_ctrl_c(),
+    };
+    let result = std::env::current_exe()
+        .map_err(|e| e.to_string())
+        .and_then(|exe| runtime_root().and_then(|root| run_cli_with(&exe, &root, args, &mut events)));
+    match result {
+        Ok(code) => code,
+        Err(e) => {
+            let line = cli_error_line(args, &format!("Lumina could not start: {e}"));
+            console::write_line(&line, had_stdout);
+            write_result_file(args, &line);
+            1
+        }
+    }
+}
+
+/// Açılmış uygulamayı (gerekirse önce açar) argümanlarla AYNEN çalıştırır, bekler ve çıkış kodunu döndürür.
+fn run_cli_with(exe: &Path, root: &Path, args: &[OsString], events: &mut dyn FnMut(CliEvent)) -> Result<i32, String> {
+    let trailer = read_trailer(exe).map_err(|e| format!("damaged or incomplete file: {e}"))?;
+    let dir = root.join(&trailer.key);
+    remove_abandoned_tmp(root);
+    if !verify(&dir) {
+        events(CliEvent::Unpacking);
+        extract(exe, &trailer, root, &dir).map_err(|e| format!("could not unpack ({}): {e}", dir.display()))?;
+    }
+    events(CliEvent::Starting);
+    run_and_wait(&dir.join(APP_EXE), args, exe)
+}
+
+fn run_and_wait(app: &Path, args: &[OsString], launcher: &Path) -> Result<i32, String> {
+    // std tanıtıcıları devralınır (Stdio::inherit): boru/dosya aynen, hiç yoksa uygulamaya da yok (kendisi konsola bağlanır)
+    let status = Command::new(app)
+        .args(args)
+        .env("LUMINA_LAUNCHER", launcher)
+        .status()
+        .map_err(|e| format!("{}: {e}", app.display()))?;
+    Ok(status.code().unwrap_or(1))
+}
+
+/// Yarıda kalmış açma klasörleri (`<anahtar>.tmp<pid>`): açan süreç artık yoksa (ör. açarken Ctrl+C) silinir.
+/// Silinen klasör sayısı.
+fn remove_abandoned_tmp(root: &Path) -> usize {
+    let Ok(entries) = fs::read_dir(root) else { return 0 };
+    let mut removed = 0;
+    for e in entries.flatten() {
+        let name = e.file_name();
+        let Some(pid) = name.to_str().and_then(tmp_owner_pid) else { continue };
+        if pid != std::process::id() && !process_running(pid) && fs::remove_dir_all(e.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+/// `0123456789abcdef.tmp1234` -> 1234 (açan başlatıcının süreç numarası).
+fn tmp_owner_pid(name: &str) -> Option<u32> {
+    let (key, rest) = name.split_once('.')?;
+    let pid = rest.strip_prefix("tmp")?;
+    let hex = key.len() == 16 && key.bytes().all(|b| b.is_ascii_hexdigit());
+    if !hex || pid.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    pid.parse().ok()
+}
+
+/// Süreç hâlâ çalışıyor mu? Açılamıyorsa yalnızca "böyle bir süreç yok" hatasında çalışmıyor sayılır (erişim engeli: çalışıyor).
+#[cfg(windows)]
+fn process_running(pid: u32) -> bool {
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    const ERROR_INVALID_PARAMETER: i32 = 87;
+    const WAIT_TIMEOUT: u32 = 0x102;
+    unsafe {
+        let handle = OpenProcess(SYNCHRONIZE, 0, pid);
+        if handle.is_null() {
+            return io::Error::last_os_error().raw_os_error() != Some(ERROR_INVALID_PARAMETER);
+        }
+        let running = WaitForSingleObject(handle, 0) == WAIT_TIMEOUT;
+        CloseHandle(handle);
+        running
+    }
+}
+
+#[cfg(not(windows))]
+fn process_running(pid: u32) -> bool {
+    PathBuf::from(format!("/proc/{pid}")).exists()
+}
+
+/// `--cli` sonrasındaki argümanlar: komut adı (seçenek olmayan ilk argüman; yoksa "help") ve sonuç dosyası
+/// (`--result` ya da `--out`, `--ad=değer` biçimi de). Uygulamanın ayrıştırması gibi seçenek değeri komut sayılmaz.
+fn cli_parse(args: &[OsString]) -> (String, Option<PathBuf>) {
+    let mut command: Option<String> = None;
+    let (mut result, mut out) = (None, None);
+    let mut rest = args.iter().skip(1);
+    while let Some(arg) = rest.next() {
+        let text = arg.to_string_lossy().into_owned();
+        if let Some(option) = text.strip_prefix("--") {
+            let (name, inline) = match option.split_once('=') {
+                Some((n, v)) => (n.to_string(), Some(OsString::from(v))),
+                None => (option.to_string(), None),
+            };
+            if name == "result" || name == "out" {
+                let value = inline.or_else(|| rest.next().cloned()).filter(|v| !v.is_empty()).map(PathBuf::from);
+                if name == "result" {
+                    result = value;
+                } else {
+                    out = value;
+                }
+            }
+        } else if !text.starts_with('-') && command.is_none() {
+            command = Some(text);
+        }
+    }
+    (command.unwrap_or_else(|| "help".to_string()), result.or(out))
+}
+
+/// Komut adı: `--cli`den sonraki ilk seçenek olmayan argüman, seçenek değerleri atlanır (yoksa "help").
+fn cli_command_name(args: &[OsString]) -> String {
+    cli_parse(args).0
+}
+
+/// Hata satırı `--result` / `--out` ile istenen dosyaya da yazılır (elden geldiğince: yazılamazsa sessizce geçilir).
+fn write_result_file(args: &[OsString], line: &str) {
+    if let Some(path) = cli_parse(args).1 {
+        let _ = fs::write(path, line);
+    }
+}
+
+/// Uygulamanın sonuç satırıyla aynı biçim: `{"ok":false,"command":...,"error":{"code":...,"message":...}}`.
+fn cli_error_line(args: &[OsString], message: &str) -> String {
+    format!(
+        "{{\"ok\":false,\"command\":{},\"error\":{{\"code\":\"runtime_unavailable\",\"message\":{}}}}}\n",
+        json_string(&cli_command_name(args)),
+        json_string(message)
+    )
+}
+
+/// JSON metni; ASCII dışı karakterler \uXXXX (uygulamanın çıktısı gibi, konsol kod sayfasından bağımsız).
+fn json_string(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 || (c as u32) > 0x7e => {
+                let mut units = [0u16; 2];
+                for unit in c.encode_utf16(&mut units) {
+                    out.push_str(&format!("\\u{unit:04x}"));
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+#[cfg(windows)]
+mod console {
+    use std::io::Write;
+
+    type Handle = *mut core::ffi::c_void;
+    const STD_INPUT_HANDLE: u32 = -10i32 as u32;
+    const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
+    const STD_ERROR_HANDLE: u32 = -12i32 as u32;
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetStdHandle(which: u32) -> Handle;
+        fn SetStdHandle(which: u32, handle: Handle) -> i32;
+        fn AttachConsole(pid: u32) -> i32;
+        fn SetConsoleCtrlHandler(handler: Option<unsafe extern "system" fn(u32) -> i32>, add: i32) -> i32;
+    }
+
+    unsafe extern "system" fn ignore_ctrl_c_handler(ctrl_type: u32) -> i32 {
+        // CTRL_C_EVENT / CTRL_BREAK_EVENT: uygulama işler, başlatıcı onun sonucunu bekler. Kapatma/oturum: varsayılan.
+        i32::from(ctrl_type == 0 || ctrl_type == 1)
+    }
+
+    fn valid(handle: Handle) -> bool {
+        !handle.is_null() && handle as isize != -1
+    }
+
+    /// Üst konsola bağlanır (varsa). Bağlanmak std tanıtıcılarını konsola çevirebilir: eski değerler geri yazılır,
+    /// uygulama çağıranın verdiğini (ya da hiçbirini) alır. Dönüş: stdout verilmiş miydi.
+    pub fn prepare_for_cli() -> bool {
+        unsafe {
+            let saved: Vec<(u32, Handle)> = [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
+                .iter()
+                .map(|&which| (which, GetStdHandle(which)))
+                .collect();
+            AttachConsole(ATTACH_PARENT_PROCESS);
+            for (which, handle) in &saved {
+                SetStdHandle(*which, if valid(*handle) { *handle } else { std::ptr::null_mut() });
+            }
+            valid(saved[1].1)
+        }
+    }
+
+    /// Uygulama başlatılırken: Ctrl+C / Ctrl+Break artık uygulamanın ("cancelled"); başlatıcı onun sonucunu bekler.
+    /// (Açma sırasında henüz kurulmaz: orada Ctrl+C başlatıcıyı durdurur.)
+    pub fn ignore_ctrl_c() {
+        unsafe {
+            SetConsoleCtrlHandler(Some(ignore_ctrl_c_handler), 1);
+        }
+    }
+
+    /// Başlatıcının kendi satırları (açma ilerlemesi, hata): stdout verildiyse oraya, yoksa bağlanılan konsola (kabuk istemi zaten yazıldı:
+    /// yeni satırda başlar).
+    pub fn write_line(line: &str, had_stdout: bool) {
+        if had_stdout {
+            let mut out = std::io::stdout();
+            let _ = out.write_all(line.as_bytes()).and_then(|_| out.flush());
+        } else if let Ok(mut con) = std::fs::OpenOptions::new().write(true).open("CONOUT$") {
+            let _ = con.write_all(format!("\r\n{line}").as_bytes());
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod console {
+    use std::io::Write;
+
+    pub fn prepare_for_cli() -> bool {
+        true
+    }
+
+    pub fn ignore_ctrl_c() {}
+
+    pub fn write_line(line: &str, _had_stdout: bool) {
+        let _ = std::io::stdout().write_all(line.as_bytes());
     }
 }
 
@@ -807,6 +1079,125 @@ mod tests {
         assert!(root.join(KEY).join(MANIFEST).exists(), "the new version stays");
         old_process.wait().unwrap();
         let _ = wait_until(|| fs::remove_dir_all(&d).is_ok());
+    }
+
+    #[test]
+    fn only_a_leading_cli_flag_selects_the_command_line() {
+        assert!(is_cli(&os(&["--cli", "info", "a.jpg"])));
+        assert!(is_cli(&os(&["--cli"])));
+        assert!(!is_cli(&os(&["a.jpg", "--cli"])), "a file path first: the window opens as before");
+        assert!(!is_cli(&os(&["--CLI"])) && !is_cli(&os(&["--cli=1"])) && !is_cli(&[]));
+    }
+
+    #[test]
+    fn the_error_line_has_the_apps_result_shape_and_is_ascii() {
+        assert_eq!(cli_command_name(&os(&["--cli", "--out", "x", "info"])), "info", "an option value is not the command");
+        assert_eq!(cli_command_name(&os(&["--cli", "--result=r.json", "formats"])), "formats");
+        assert_eq!(cli_command_name(&os(&["--cli", "--out", "x"])), "help");
+        assert_eq!(cli_command_name(&os(&["--cli", "info", "a.jpg"])), "info");
+        assert_eq!(cli_command_name(&os(&["--cli"])), "help");
+        let line = cli_error_line(&os(&["--cli", "info"]), "Açılamadı \"C:\\x\"\n😀");
+        assert_eq!(
+            line,
+            "{\"ok\":false,\"command\":\"info\",\"error\":{\"code\":\"runtime_unavailable\",\"message\":\
+             \"A\\u00e7\\u0131lamad\\u0131 \\\"C:\\\\x\\\"\\n\\ud83d\\ude00\"}}\n"
+        );
+        assert!(line.is_ascii() && line.ends_with("}\n") && !line.contains('\r'));
+        assert_eq!(json_string("\u{1}\t"), "\"\\u0001\\t\"");
+    }
+
+    #[test]
+    fn the_error_line_also_goes_to_the_requested_result_file() {
+        assert_eq!(cli_parse(&os(&["--cli", "info", "a", "--out", "o.json"])).1, Some(PathBuf::from("o.json")));
+        assert_eq!(cli_parse(&os(&["--cli", "--out=o.json", "--result", "r.json"])).1, Some(PathBuf::from("r.json")));
+        assert_eq!(cli_parse(&os(&["--cli", "info", "--out="])).1, None);
+        assert_eq!(cli_parse(&os(&["--cli", "info", "a.jpg"])).1, None);
+        let d = temp_dir("cliresult");
+        let file = d.join("sonuç.json");
+        let args = os(&["--cli", "info", "--result", file.to_str().unwrap()]);
+        let line = cli_error_line(&args, "x");
+        write_result_file(&args, &line);
+        assert_eq!(fs::read_to_string(&file).unwrap(), line);
+        write_result_file(&os(&["--cli", "info", "--out", d.join("yok").join("r.json").to_str().unwrap()]), &line);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn abandoned_unpack_folders_are_removed_only_when_their_launcher_is_gone() {
+        let d = temp_dir("abandoned");
+        let mut ended = Command::new(system_cmd()).args(["/C", "exit"]).spawn().unwrap();
+        let dead = ended.id();
+        ended.wait().unwrap();
+        let mut alive = Command::new(system_cmd()).args(["/C", "ping -n 30 127.0.0.1 >nul"]).spawn().unwrap();
+        let own = std::process::id();
+        let names = [format!("{KEY}.tmp{dead}"), format!("{KEY}.tmp{own}"), format!("{KEY}.tmp{}", alive.id()),
+                     format!("{KEY}.old{dead}"), "keep-me.tmp1".to_string(), KEY.to_string()];
+        for name in &names {
+            fs::create_dir_all(d.join(name).join("sub")).unwrap();
+        }
+        assert_eq!(remove_abandoned_tmp(&d), 1);
+        let mut left: Vec<String> = fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        let mut expected: Vec<String> = names[1..].to_vec();
+        expected.sort();
+        assert_eq!(left, expected, "only the folder of the ended launcher goes");
+        assert_eq!(tmp_owner_pid("0123456789abcdef.tmp42"), Some(42));
+        assert_eq!(tmp_owner_pid("0123456789abcdef.tmp"), None);
+        assert_eq!(tmp_owner_pid("0123456789abcdef.old42"), None);
+        assert_eq!(tmp_owner_pid("short.tmp42"), None);
+        alive.kill().unwrap();
+        alive.wait().unwrap();
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_command_line_waits_and_returns_the_apps_exit_code() {
+        let t = Instant::now();
+        let code = run_and_wait(&system_cmd(), &os(&["/C", "ping -n 2 127.0.0.1 >nul & exit 5"]), Path::new("x.exe")).unwrap();
+        assert_eq!(code, 5, "the app's exit code is passed on");
+        assert!(t.elapsed() >= Duration::from_millis(700), "it waited for the app: {:?}", t.elapsed());
+        assert!(run_and_wait(&PathBuf::from(r"C:\yok\Lumina.exe"), &[], Path::new("x.exe")).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_command_line_passes_every_argument_unchanged_and_cleans_nothing() {
+        // The fake app (a copy of cmd.exe) ignores the leading `--cli` and runs `/C`: it writes what it was given.
+        let d = temp_dir("cli");
+        let payload = fs::read(system_cmd()).unwrap();
+        let (exe, _t) = fake_exe(&d, KEY, &[("Lumina.exe", &payload), ("x.txt", b"x")]);
+        let root = d.join("runtime");
+        let old = root.join("fedcba9876543210");
+        fs::create_dir_all(&old).unwrap();
+        let out = d.join("args.txt");
+        let args = os(&["--cli", "/C", "echo", "--wait-pid", "5", ">", out.to_str().unwrap(), "&", "exit", "2"]);
+        let t = Instant::now();
+        let mut events = Vec::new();
+        assert_eq!(run_cli_with(&exe, &root, &args, &mut |e| events.push(e)).unwrap(), 2, "the app's exit code");
+        assert!(t.elapsed() < Duration::from_secs(10), "no --wait-pid wait: {:?}", t.elapsed());
+        assert_eq!(events, [CliEvent::Unpacking, CliEvent::Starting], "the first call unpacks, then starts the app");
+        events.clear();
+        run_cli_with(&exe, &root, &args, &mut |e| events.push(e)).unwrap();
+        assert_eq!(events, [CliEvent::Starting], "already unpacked: no unpacking line");
+        assert!(fs::read_to_string(&out).unwrap().contains("--wait-pid 5"), "the pair reaches the app untouched");
+        assert!(root.join(KEY).join(MANIFEST).exists(), "the app was unpacked");
+        assert!(old.exists(), "the command line never removes old version folders");
+        let _ = wait_until(|| fs::remove_dir_all(&d).is_ok());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_damaged_exe_gives_an_error_instead_of_a_message_box() {
+        let d = temp_dir("clibad");
+        let plain = d.join("Lumina.exe");
+        fs::write(&plain, vec![0u8; 100]).unwrap();
+        let mut events = Vec::new();
+        let err = run_cli_with(&plain, &d.join("runtime"), &os(&["--cli", "version"]), &mut |e| events.push(e)).unwrap_err();
+        assert!(events.is_empty(), "nothing was started");
+        assert!(err.contains("damaged"), "{err}");
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[cfg(windows)]

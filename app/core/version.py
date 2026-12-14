@@ -1,6 +1,6 @@
 """Tek sürüm kaynağı — pyproject.toml ile aynı."""
 
-__version__ = "1.0.16"
+__version__ = "1.0.17"
 
 
 def get_version() -> str:

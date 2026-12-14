@@ -299,29 +299,39 @@ def _fill_heif_info(out: dict[str, str], img: Image.Image) -> None:
             pass
 
 
-def _set_taken(out: dict[str, str], text: str) -> None:
-    text = text.strip().replace("T", " ")
-    raw = text[:19]
+def parse_taken(text: str) -> datetime | None:
+    """EXIF çekim tarihi ("2024:07:01 12:34:56" ya da ISO biçimi) -> datetime; çözülemezse None."""
+    raw = text.strip().replace("T", " ")[:19]
     for fmt in ("%Y:%m:%d %H:%M:%S", "%Y-%m-%d %H:%M:%S"):
         try:
-            parsed = datetime.strptime(raw, fmt)
-            out["taken"] = parsed.strftime("%d.%m.%Y %H:%M")
-            return
+            return datetime.strptime(raw, fmt)
         except ValueError:
             continue
-    if text:
+    return None
+
+
+def _set_taken(out: dict[str, str], text: str) -> None:
+    text = text.strip().replace("T", " ")
+    parsed = parse_taken(text)
+    if parsed is not None:
+        out["taken"] = parsed.strftime("%d.%m.%Y %H:%M")
+    elif text:
         out["taken"] = text
 
 
-def _fill_exif(out: dict[str, str], exif) -> None:
+def exif_values(exif) -> dict[str, Any]:
+    """EXIF'in ham değerleri (biçimlendirilmemiş): ayrıntılar paneli bunları yazıya çevirir, komut satırı olduğu gibi
+    verir. Yalnızca bulunanlar: camera (str), taken (str, EXIF'teki gibi), iso, aperture / focal / exposure (float),
+    lens (str), flash (int, EXIF Flash), color_space (int, EXIF ColorSpace), gps ((enlem, boylam), derece)."""
+    values: dict[str, Any] = {}
     make = exif.get(_TAG.get("Make", 271))
     model = exif.get(_TAG.get("Model", 272))
     parts = [str(p).strip() for p in (make, model) if p]
     if parts:
-        out["camera"] = " ".join(parts)
+        values["camera"] = " ".join(parts)
     dt = exif.get(_TAG.get("DateTimeOriginal", 36867)) or exif.get(_TAG.get("DateTime", 306))
     if dt:
-        _set_taken(out, str(dt))
+        values["taken"] = str(dt)
 
     sub_ifd = {}
     try:
@@ -338,46 +348,37 @@ def _fill_exif(out: dict[str, str], exif) -> None:
 
     iso = _lookup("ISOSpeedRatings", 34855)
     if iso:
-        out["iso"] = str(iso if not isinstance(iso, (tuple, list)) else iso[0])
+        values["iso"] = iso if not isinstance(iso, (tuple, list)) else iso[0]
 
     fnum = _ratio(_lookup("FNumber", 33437))
     if fnum:
-        out["aperture"] = f"f/{fnum:.1f}"
+        values["aperture"] = fnum
 
     fl = _ratio(_lookup("FocalLength", 37386))
     if fl:
-        out["focal"] = f"{fl:.0f} mm"
+        values["focal"] = fl
 
     exp = _ratio(_lookup("ExposureTime", 33434))
     if exp:
-        if 0.0 < exp < 1.0:
-            denom = int(round(1.0 / exp))
-            out["exposure"] = f"1/{denom} sn"
-        else:
-            out["exposure"] = f"{exp:.1f} sn"
+        values["exposure"] = exp
 
     lens = _lookup("LensModel", 42036)
     if lens:
         lens_str = str(lens).strip().replace("\x00", "")
         if lens_str:
-            out["lens"] = lens_str
+            values["lens"] = lens_str
 
     flash = _lookup("Flash", 37385)
     if flash is not None:
         try:
-            f_val = int(flash)
-            out["flash"] = "Açık (Çaktı)" if (f_val & 1) else "Kapalı (Çakmadı)"
+            values["flash"] = int(flash)
         except Exception:
             pass
 
     cs = _lookup("ColorSpace", 40961)
     if cs is not None:
         try:
-            cs_val = int(cs)
-            if cs_val == 1:
-                out["color_space"] = "sRGB"
-            elif cs_val in (2, 65535):
-                out["color_space"] = "Adobe RGB / Geniş Renk"
+            values["color_space"] = int(cs)
         except Exception:
             pass
 
@@ -390,4 +391,38 @@ def _fill_exif(out: dict[str, str], exif) -> None:
         lat = _gps_to_deg(gps_ifd.get(2), gps_ifd.get(1))
         lon = _gps_to_deg(gps_ifd.get(4), gps_ifd.get(3))
         if lat is not None and lon is not None:
-            out["gps"] = f"{lat:.5f}, {lon:.5f}"
+            values["gps"] = (lat, lon)
+    return values
+
+
+def _fill_exif(out: dict[str, str], exif) -> None:
+    values = exif_values(exif)
+    if "camera" in values:
+        out["camera"] = values["camera"]
+    if "taken" in values:
+        _set_taken(out, values["taken"])
+    if "iso" in values:
+        out["iso"] = str(values["iso"])
+    if "aperture" in values:
+        out["aperture"] = f"f/{values['aperture']:.1f}"
+    if "focal" in values:
+        out["focal"] = f"{values['focal']:.0f} mm"
+    if "exposure" in values:
+        exp = values["exposure"]
+        if 0.0 < exp < 1.0:
+            denom = int(round(1.0 / exp))
+            out["exposure"] = f"1/{denom} sn"
+        else:
+            out["exposure"] = f"{exp:.1f} sn"
+    if "lens" in values:
+        out["lens"] = values["lens"]
+    if "flash" in values:
+        out["flash"] = "Açık (Çaktı)" if (values["flash"] & 1) else "Kapalı (Çakmadı)"
+    cs_val = values.get("color_space")
+    if cs_val == 1:
+        out["color_space"] = "sRGB"
+    elif cs_val in (2, 65535):
+        out["color_space"] = "Adobe RGB / Geniş Renk"
+    if "gps" in values:
+        lat, lon = values["gps"]
+        out["gps"] = f"{lat:.5f}, {lon:.5f}"
