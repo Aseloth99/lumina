@@ -35,6 +35,15 @@ def _pen(color: QColor, width: float = 2.2) -> QPen:
     return pen
 
 
+def _grow(p: QPainter, factor: float) -> None:
+    """Çizimi 32'lik ızgaranın merkezinden `factor` kat büyütür (optik boyut eşitleme: araç çubuğu simgeleri ızgarada
+    ~20-24 birim kaplar; daha küçük çizilmiş olanlar yanlarındakilerin yanında cılız kalıyordu). Kalem genişliği
+    çağıran tarafta aynı katsayıya bölünür: çizgi kalınlığı değişmez."""
+    p.translate(16.0, 16.0)
+    p.scale(factor, factor)
+    p.translate(-16.0, -16.0)
+
+
 def _accent(kind: str = "accent") -> str:
     """Seçili vurgunun rengi (`accent`, `accent2`, `hi_dark`, `hi_light`); simgeler çizildiği anda okunur."""
     from app.resources import theme
@@ -74,7 +83,8 @@ def rotate_icon(clockwise: bool = True, color: QColor | None = None) -> QIcon:
     """Sade dairesel dönüş oku."""
     color = color or QColor("#e0e0e0")
     pix, p = _pixmap(32)
-    pen = QPen(color, 2.0)
+    _grow(p, 1.15)
+    pen = QPen(color, 2.0 / 1.15)
     pen.setCapStyle(Qt.PenCapStyle.RoundCap)
     p.setPen(pen)
     p.setBrush(Qt.BrushStyle.NoBrush)
@@ -118,6 +128,7 @@ def zoom_icon(plus: bool = True, color: QColor | None = None) -> QIcon:
 def play_icon(size: int = 20, color: QColor | None = None) -> QIcon:
     color = color or QColor("#f5f5f5")
     pix, p = _pixmap(32)
+    _grow(p, 1.15)
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(QBrush(color))
     tri = QPolygonF([QPointF(11, 8), QPointF(24, 16), QPointF(11, 24)])
@@ -130,6 +141,7 @@ def play_icon(size: int = 20, color: QColor | None = None) -> QIcon:
 def pause_icon(size: int = 20, color: QColor | None = None) -> QIcon:
     color = color or QColor("#f5f5f5")
     pix, p = _pixmap(32)
+    _grow(p, 1.15)
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(QBrush(color))
     p.drawRoundedRect(QRectF(9.5, 8, 4.4, 16), 1.5, 1.5)
@@ -142,6 +154,7 @@ def frame_step_icon(forward: bool = True, color: QColor | None = None) -> QIcon:
     """Kare kare ilerleme: üçgen + dikey çubuk (|▶ / ◀|)."""
     color = color or QColor("#e0e0e0")
     pix, p = _pixmap(32)
+    _grow(p, 1.25)
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(QBrush(color))
     if forward:
@@ -158,7 +171,8 @@ def loop_icon(color: QColor | None = None) -> QIcon:
     """Döngü (tekrarla): iki yönlü ok halkası."""
     color = color or QColor("#e0e0e0")
     pix, p = _pixmap(32)
-    p.setPen(_pen(color, 2.0))
+    _grow(p, 1.18)
+    p.setPen(_pen(color, 2.0 / 1.18))
     p.setBrush(Qt.BrushStyle.NoBrush)
     top = QPainterPath()
     top.moveTo(8.5, 17.5)
@@ -223,7 +237,8 @@ def info_icon(color: QColor | None = None) -> QIcon:
 def trash_icon(color: QColor | None = None) -> QIcon:
     color = color or QColor("#e0e0e0")
     pix, p = _pixmap()
-    p.setPen(_pen(color, 2.0))
+    _grow(p, 1.2)
+    p.setPen(_pen(color, 2.0 / 1.2))
     p.setBrush(Qt.BrushStyle.NoBrush)
     p.drawLine(QPointF(9, 11), QPointF(23, 11))
     p.drawLine(QPointF(12, 11), QPointF(13, 8))
@@ -234,6 +249,20 @@ def trash_icon(color: QColor | None = None) -> QIcon:
     p.drawLine(QPointF(18, 14), QPointF(18, 21))
     p.end()
     return QIcon(pix)
+
+
+def crop_icon(color: QColor | None = None) -> QIcon:
+    """Araç çubuğu: kırpma (iki köşebent)."""
+    color = color or QColor("#e0e0e0")
+
+    def draw(p: QPainter) -> None:
+        p.setPen(_pen(color, 2.2))
+        p.drawLine(QPointF(11, 5.5), QPointF(11, 21))
+        p.drawLine(QPointF(11, 21), QPointF(26.5, 21))
+        p.drawLine(QPointF(5.5, 11), QPointF(21, 11))
+        p.drawLine(QPointF(21, 11), QPointF(21, 26.5))
+
+    return _hidpi_icon(draw)
 
 
 def fullscreen_icon(color: QColor | None = None) -> QIcon:
@@ -327,7 +356,8 @@ def arrow_icon(left: bool = True, color: QColor | None = None) -> QIcon:
             col = color
             stroke = 2.9
         pix, p = _pixmap(32)
-        p.setPen(_pen(col, stroke))
+        _grow(p, 1.12)
+        p.setPen(_pen(col, stroke / 1.12))
         if left:
             p.drawLine(QPointF(19, 9), QPointF(12, 16))
             p.drawLine(QPointF(12, 16), QPointF(19, 23))
@@ -344,7 +374,8 @@ def chevron_horizontal_icon(right: bool = True, color: QColor | None = None) -> 
     """Film şeridi açma/kapama için sağa/sola ok ikonu."""
     color = color or QColor("#e0e0e0")
     pix, p = _pixmap()
-    p.setPen(_pen(color, 2.1))
+    _grow(p, 1.18)
+    p.setPen(_pen(color, 2.1 / 1.18))
     if right:
         # Sağa ok: > (şeridi genişlet/aç)
         p.drawLine(QPointF(12, 9), QPointF(20, 16))
@@ -363,9 +394,9 @@ def more_icon(color: QColor | None = None) -> QIcon:
     pix, p = _pixmap()
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(QBrush(color))
-    p.drawEllipse(QRectF(7.0, 14.5, 3.0, 3.0))
-    p.drawEllipse(QRectF(14.5, 14.5, 3.0, 3.0))
-    p.drawEllipse(QRectF(22.0, 14.5, 3.0, 3.0))
+    # 1.1: noktalar iri ve aralıklı (3,0 → 3,8 birim; toplam 18 → 22,8): 16-18 px'lik düğmede kaybolmuyor
+    for cx in (6.5, 16.0, 25.5):
+        p.drawEllipse(QRectF(cx - 1.9, 14.1, 3.8, 3.8))
     p.end()
     return QIcon(pix)
 
@@ -535,6 +566,7 @@ def theme_system_icon() -> QIcon:
 def apps_icon(color: QColor | None = None) -> QIcon:
     color = color or QColor("#e0e0e0")
     pix, p = _pixmap()
+    _grow(p, 1.25)
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(QBrush(color))
     for x, y in ((8, 8), (18, 8), (8, 18), (18, 18)):
@@ -548,10 +580,11 @@ def gallery_icon(color: QColor | None = None) -> QIcon:
     color = color or QColor("#e0e0e0")
 
     def draw(p: QPainter) -> None:
-        p.setPen(_pen(color, 1.8))
+        # 1.1: ızgara 18,7 → 20,6 birim; kareler arası boşluk 16 px'lik düğmede de açık kalır (çizgiler birleşmez)
+        p.setPen(_pen(color, 1.6))
         p.setBrush(Qt.BrushStyle.NoBrush)
-        for x, y in ((7.5, 7.5), (17.5, 7.5), (7.5, 17.5), (17.5, 17.5)):
-            p.drawRoundedRect(QRectF(x, y, 7.0, 7.0), 1.8, 1.8)
+        for x, y in ((6.5, 6.5), (18.0, 6.5), (6.5, 18.0), (18.0, 18.0)):
+            p.drawRoundedRect(QRectF(x, y, 7.5, 7.5), 1.8, 1.8)
 
     return _hidpi_icon(draw)
 
@@ -570,7 +603,8 @@ def shell_icon(color: QColor | None = None) -> QIcon:
 def undo_icon(color: QColor | None = None) -> QIcon:
     color = color or QColor("#e0e0e0")
     pix, p = _pixmap()
-    p.setPen(_pen(color, 2.0))
+    _grow(p, 1.2)
+    p.setPen(_pen(color, 2.0 / 1.2))
     p.setBrush(Qt.BrushStyle.NoBrush)
     p.drawArc(QRectF(7, 8, 18, 16), int(40 * 16), int(240 * 16))
     p.setPen(Qt.PenStyle.NoPen)
@@ -993,6 +1027,25 @@ def _draw_open_with(p: QPainter) -> None:
     p.drawLine(QPointF(26, 6), QPointF(26, 13))
 
 
+def _draw_wallpaper(p: QPainter) -> None:
+    """Masaüstü arka planı: ekran çerçevesi, içinde dağ ve güneş."""
+    p.setPen(_pen(_c("sky"), 1.9))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawRoundedRect(QRectF(4.5, 6.5, 23, 16), 2.4, 2.4)
+    p.drawLine(QPointF(12, 26.5), QPointF(20, 26.5))
+    p.drawLine(QPointF(16, 22.5), QPointF(16, 26.5))
+    hill = QPainterPath(QPointF(7.5, 19.5))
+    hill.lineTo(QPointF(13, 13.5))
+    hill.lineTo(QPointF(17, 17.5))
+    hill.lineTo(QPointF(20, 15))
+    hill.lineTo(QPointF(24.5, 19.5))
+    p.setPen(_pen(_c("green"), 1.8))
+    p.drawPath(hill)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QBrush(_c("amber")))
+    p.drawEllipse(QPointF(21.5, 11), 1.9, 1.9)
+
+
 def _draw_view(p: QPainter) -> None:
     eye = QPainterPath()
     eye.moveTo(4, 16)
@@ -1073,6 +1126,7 @@ _MENU_DRAWERS = {
     "move_to": lambda p: _draw_folder_badge(p, plus=False),
     "copy_to": lambda p: _draw_folder_badge(p, plus=True),
     "crop": _draw_crop,
+    "wallpaper": _draw_wallpaper,
     "open_with": _draw_open_with,
     "view": _draw_view,
     "slideshow": _draw_slideshow,

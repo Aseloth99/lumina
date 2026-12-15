@@ -8,6 +8,7 @@ from __future__ import annotations
 from PyQt6.QtCore import QObject, QPoint, QRect, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPen
 from PyQt6.QtWidgets import (
+    QApplication,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -286,8 +287,60 @@ class Stage(FileDropMixin, QWidget):
 
 
 
-    def glass_solid(self) -> bool:
-        """Cam açık ve ortam katmanı varken sahne düz zeminini kendisi boyar mı?"""
+    # -- kenar şeritleri kırpılmış video (MpvSurface.set_letterbox_fill): şeritlerin üstündeki fare olayları yerel
+    # video penceresine değil sahneye düşer. Sahne ile video yüzeyi aynı dikdörtgeni kaplar (koordinatlar aynıdır):
+    # olay yüzeye olduğu gibi iletilir; çift tık (tam ekran), tık (oynat/duraklat), tekerlek ve sağ tık şeritlerde
+    # de eskisi gibi çalışır.
+    #
+    # Yalnızca ŞERİTLERE düşen olay iletilir ve iletim iç içe girmez: yüzey fare olaylarını kabul etmeden bırakır,
+    # Qt de kabul edilmeyen olayı ebeveyne (yine sahneye) taşır. Videonun üstündeki olay da böyle sahneye çıkar.
+    # Bu ikisi ayırt edilmezse sahne olayı yüzeye, yüzey sahneye sonsuza dek geri yollar (inceleme, 1.1.0 öncesi).
+    def _letterboxed_surface(self) -> QWidget | None:
+        surface = self.stack.currentWidget()
+        rect_of = getattr(surface, "letterbox_rect", None)
+        return surface if rect_of is not None and rect_of() is not None else None
+
+    def _forward_to_surface(self, event) -> bool:
+        if getattr(self, "_forwarding", False):
+            return False  # iletilen olay yüzeyden geri tırmandı: burada biter
+        surface = self._letterboxed_surface()
+        if surface is None:
+            return False
+        pos_of = getattr(event, "position", None) or getattr(event, "pos", None)
+        if pos_of is not None:
+            pos = pos_of()
+            point = pos.toPoint() if hasattr(pos, "toPoint") else pos
+            if surface.letterbox_rect().contains(point):
+                return False  # videonun üstü: olay zaten yüzeyden geçip geldi
+        self._forwarding = True
+        try:
+            QApplication.sendEvent(surface, event)
+        finally:
+            self._forwarding = False
+        return True
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if not self._forward_to_surface(event):
+            super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if not self._forward_to_surface(event):
+            super().mouseReleaseEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        if not self._forward_to_surface(event):
+            super().mouseMoveEvent(event)
+
+    def wheelEvent(self, event) -> None:  # noqa: N802
+        if not self._forward_to_surface(event):
+            super().wheelEvent(event)
+
+    def contextMenuEvent(self, event) -> None:  # noqa: N802
+        if not self._forward_to_surface(event):
+            super().contextMenuEvent(event)
+
+    def glass_fill(self) -> bool:
+        """Cam açık ve ortam katmanı varken sahnenin boşlukları (fotoğrafın yanları) o fotoğrafın bulanığıyla dolar mı?"""
         from app.ui.glass import backdrop_for
 
         backdrop = backdrop_for(self)
@@ -297,19 +350,20 @@ class Stage(FileDropMixin, QWidget):
         return not (win is not None and win.isFullScreen())
 
     def paintEvent(self, event) -> None:  # noqa: N802
-        # Sahne normalde saydamdır (stil sayfası zemini düz QWidget'ta boyanmaz): altındaki pencere zemini görünür.
-        # Cam açıkken o zemin fotoğrafın bulanık "ortam" katmanıdır; sahne onu yeniden boyamadığı için (katman
-        # yenilenince sahne bölgesi boyanmaz: _repaint_glass) ÖNCEKİ fotoğrafın bulanığı sahnede kalıyordu: aynı
-        # fotoğraf soldan/sağdan gelince farklı zeminle görünüyordu. Sahne burada düz, nötr zeminini kendisi boyar
-        # (cam katmanı da sahneyi böyle varsayar: glass.compute_layers); fotoğrafın çevresi renk katmaz.
-        if not self.glass_solid():
+        # Sahne saydamdır: altındaki pencere zemini görünür. Cam açıkken o zemin O ANKİ fotoğrafın çok bulanık
+        # "ortam" katmanıdır: fotoğrafın en-boy oranı pencereye uymadığında yanlarda (ya da üstte/altta) düz siyah /
+        # beyaz şerit yerine fotoğrafın kendi yumuşak renkleri durur. Sahne yalnızca ince bir örtü boyar (fotoğraf öne
+        # çıksın). Katman yenilenince sahne bölgesi de yeniden boyanır (MainWindow._repaint_glass): 1.0.18'de
+        # boyanmıyordu ve ÖNCEKİ fotoğrafın bulanığı kalıyordu.
+        if not self.glass_fill():
             return
         from app.ui.glass import backdrop_for
 
+        veil = backdrop_for(self).tokens()["stage_veil"]
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(backdrop_for(self).palette()["stage"]))
+        painter.setBrush(QColor(*veil))
         painter.drawRoundedRect(QRectF(self.rect()), 12.0, 12.0)
         painter.end()
 
@@ -411,6 +465,15 @@ class Stage(FileDropMixin, QWidget):
 
 
     def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
+        # Kırpılmış videonun şeridi: yüzeye iletilir, o da kendi çift tık yolunu izler (ilk tıkın duraklatması geri
+        # alınır, tam ekrana geçilir); burada doğrudan tam ekran yapılsaydı video duraklatılmış kalırdı.
+        if self._forward_to_surface(event):
+            return
+        if getattr(self, "_forwarding", False):
+            # yüzeye iletilen çift tık kabul edilmeden geri tırmandı: tam ekranı yüzeyin yolu yönetir, burada
+            # bir kez daha değiştirilirse iki geçiş birbirini götürür
+            super().mouseDoubleClickEvent(event)
+            return
         if event.button() == Qt.MouseButton.LeftButton:
             win = self.window()
             if hasattr(win, "toggle_fullscreen"):

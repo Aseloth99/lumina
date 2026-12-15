@@ -120,6 +120,7 @@ class _ExifWorker(QRunnable):
 
 class DetailsPanel(QFrame):
     closed = pyqtSignal()
+    KEY_COLUMN_W = 92  # etiket sütunu (en uzun etiketler iki satıra kırılır)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -142,7 +143,7 @@ class DetailsPanel(QFrame):
         header.setSpacing(8)
         self.title = QLabel()
         self.title.setObjectName("detailsTitle")
-        self.title.setStyleSheet("font-size: 15px; font-weight: 700; letter-spacing: 0.5px;")
+        self.title.setStyleSheet("font-size: 16px; font-weight: 600;")
         header.addWidget(self.title, 1)
 
         self.btn_close = QPushButton()
@@ -284,8 +285,8 @@ class DetailsPanel(QFrame):
         )
         self.hist_title.setText(self._labels.get("sec_histogram", "Histogram"))
         self.hist_title.setStyleSheet(
-            "font-size: 11px; font-weight: 700; letter-spacing: 0.8px; background: transparent; border: none;"
-            f" color: {self._colors()['accent_text']};"
+            "font-size: 12px; font-weight: 600; background: transparent; border: none;"
+            f" color: {self._colors()['text']};"
         )
 
     def show_path(self, path: Path | None, extra: dict[str, str] | None = None) -> None:
@@ -329,14 +330,14 @@ class DetailsPanel(QFrame):
 
         card.setStyleSheet(self._card_qss(card_bg, border_col))
         card_lay = QVBoxLayout(card)
-        card_lay.setContentsMargins(10, 8, 10, 10)
-        card_lay.setSpacing(6)
+        card_lay.setContentsMargins(12, 10, 12, 10)
+        card_lay.setSpacing(5)
 
-        # Section Title
+        # Bölüm başlığı: düz yazım (1.1). Eski "text-transform: uppercase" Türkçe İ'yi bozuyordu ("BILGILERI").
         sec_title = QLabel(self._labels.get(sec_key, sec_key))
+        sec_title.setObjectName("detailsSection")
         sec_title.setStyleSheet(
-            f"font-size: 11px; font-weight: 700; text-transform: uppercase; "
-            f"letter-spacing: 0.8px; color: {title_col}; background: transparent; border: none;"
+            f"font-size: 12px; font-weight: 600; color: {val_col}; background: transparent; border: none;"
         )
         card_lay.addWidget(sec_title)
 
@@ -354,16 +355,25 @@ class DetailsPanel(QFrame):
                 from app.resources.locales import format_datetime
 
                 v = format_datetime(v, self.lang)
+            # İki sütun (1.1): solda soluk etiket, sağda değer. Alt alta dizilim paneli gereksiz uzatıyordu.
             row_box = QWidget()
             row_box.setStyleSheet("background: transparent; border: none;")
-            row_lay = QVBoxLayout(row_box)
-            row_lay.setContentsMargins(0, 2, 0, 2)
-            row_lay.setSpacing(1)
+            pair = QHBoxLayout(row_box)
+            pair.setContentsMargins(0, 3, 0, 3)
+            pair.setSpacing(10)
 
             lbl_k = QLabel(self._labels.get(k, k))
-            lbl_k.setStyleSheet(f"font-size: 11px; color: {key_col}; background: transparent; border: none;")
+            lbl_k.setFixedWidth(self.KEY_COLUMN_W)
+            lbl_k.setWordWrap(True)
+            lbl_k.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+            lbl_k.setStyleSheet(f"font-size: 12px; color: {key_col}; background: transparent; border: none;")
+            pair.addWidget(lbl_k, 0, Qt.AlignmentFlag.AlignTop)
+            row_lay = QVBoxLayout()
+            row_lay.setContentsMargins(0, 0, 0, 0)
+            row_lay.setSpacing(1)
+            pair.addLayout(row_lay, 1)
 
-            long_unbreakable = " " not in v and len(v) > 24
+            long_unbreakable = " " not in v and len(v) > 18
             lbl_v = _ElidedValue(v) if long_unbreakable else QLabel(v)
             lbl_v.setStyleSheet(
                 f"font-size: 12px; font-weight: 500; color: {val_col}; "
@@ -372,7 +382,6 @@ class DetailsPanel(QFrame):
             lbl_v.setWordWrap(True)
             lbl_v.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
 
-            row_lay.addWidget(lbl_k)
             row_lay.addWidget(lbl_v)
 
             # Special actions

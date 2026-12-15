@@ -9,6 +9,7 @@ CPU/GPU kullanır hem de pencere gösterim zamanlamasına bağlı yarış duruml
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 import threading
@@ -26,7 +27,7 @@ from PyQt6.QtCore import (
     Qt,
     pyqtSignal,
 )
-from PyQt6.QtGui import QColor, QImage, QPainter, QPixmap, QWheelEvent
+from PyQt6.QtGui import QColor, QImage, QPainter, QPixmap, QRegion, QWheelEvent
 from PyQt6.QtWidgets import (
     QApplication,
     QLabel,
@@ -237,6 +238,11 @@ class MpvSurface(FileDropMixin, QWidget):
         self._rotation = 0
         self._press = None
         self._drag = None
+        # Kenar dolgusu (1.1): video pencereye uymadığında mpv kenarlara siyah şerit çizer. Yüzey videonun gerçek
+        # dikdörtgenine maskelenir; şeritlerin yerinde altındaki sahne (videonun bulanık posteri) görünür.
+        self._letterbox_fill = False
+        self._letterbox_key: tuple | None = None
+        self.zoom_changed.connect(self._sync_letterbox_soon)
         self._sub_label = QLabel(self)
         self._sub_label.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom)
         self._sub_label.setWordWrap(True)
@@ -287,6 +293,98 @@ class MpvSurface(FileDropMixin, QWidget):
 
     def set_has_video(self, has_video: bool) -> None:
         self._has_video = bool(has_video)
+        self._sync_letterbox_soon()
+
+    # -- kenar dolgusu
+    def _native_aspect(self) -> float | None:
+        """Videonun kendi boyutundan (dwidth/dheight) ve döndürmesinden gelen en-boy oranı; bilinmiyorsa None.
+        Özellik yazıldığı anda doğrudur: `osd-dimensions` ise mpv bir sonraki kareyi çizene dek eskisini bildirir."""
+        vw, vh = mpv_get(self._mpv, "dwidth", 0), mpv_get(self._mpv, "dheight", 0)
+        try:
+            vw, vh = float(vw), float(vh)
+        except (TypeError, ValueError):
+            return None
+        if vw <= 0 or vh <= 0:
+            return None
+        return vh / vw if self._rotation in (90, 270) else vw / vh
+
+    def video_rect(self) -> QRect | None:
+        """Sığdırılmış videonun yüzey içindeki dikdörtgeni. Yakınlaştırılmış / Doldur kipinde ya da oran henüz
+        bilinmiyorken None (video yüzeyin tamamını kullanır)."""
+        if not self._has_video or self._cover or self.zoomed():
+            return None
+        w, h = self.width(), self.height()
+        # 1) Hesapla: videonun kendi oranıyla sığdırılmış dikdörtgen (içe doğru yuvarlanır).
+        calc = None
+        aspect = (self._native_aspect() if self._mpv is not None else None) or self._video_aspect()
+        if aspect is not None and w >= 1 and h >= 1:
+            fit_w = min(float(w), h * aspect)
+            rw, rh = min(w, math.floor(fit_w)), min(h, math.floor(fit_w / aspect))
+            if rw >= 2 and rh >= 2:
+                calc = QRect((w - rw) // 2, (h - rh) // 2, rw, rh)
+        # 2) mpv'nin bildirdiği gerçek kenar payları (aygıt pikseli) piksel pikseline doğrudur: hesapla bulunan
+        #    dikdörtgen 1 px büyük çıkınca videonun kenarında mpv'nin siyah şeridinden ince bir çizgi kalıyordu.
+        #    Ama döndürme / Sığdır'a dönüş / yakınlaştırmadan çıkış / yeni dosyadan hemen sonra mpv ESKİ payları
+        #    bildirir (boyut tutar, paylar tutmaz): yalnızca hesapla uyuşuyorsa kullanılır.
+        dims = mpv_get(self._mpv, "osd-dimensions") if self._mpv is not None else None
+        if isinstance(dims, dict):
+            try:
+                dpr = max(1.0, float(self.devicePixelRatioF()))
+                left, top = math.ceil(float(dims.get("ml", 0)) / dpr), math.ceil(float(dims.get("mt", 0)) / dpr)
+                right = math.floor((float(dims.get("w", 0)) - float(dims.get("mr", 0))) / dpr)
+                bottom = math.floor((float(dims.get("h", 0)) - float(dims.get("mb", 0))) / dpr)
+                fresh = abs(float(dims.get("w", 0) or 0) - w * dpr) <= 2 and abs(float(dims.get("h", 0) or 0) - h * dpr) <= 2
+            except (TypeError, ValueError):
+                left = top = right = bottom = 0
+                fresh = False
+            left, top, right, bottom = max(0, left), max(0, top), min(w, right), min(h, bottom)
+            if fresh and right - left >= 2 and bottom - top >= 2:
+                real = QRect(left, top, right - left, bottom - top)
+                if calc is None:
+                    return real
+                near = max(abs(real.left() - calc.left()), abs(real.top() - calc.top()),
+                           abs(real.right() - calc.right()), abs(real.bottom() - calc.bottom())) <= 3
+                if near:
+                    return real
+        return calc
+
+    def set_letterbox_fill(self, on: bool) -> None:
+        """Açıkken (cam görünümü, pencere modu) siyah kenar şeritleri kırpılır; kapalıyken yüzey tam boy çizilir."""
+        self._letterbox_fill = bool(on)
+        self._sync_letterbox()
+
+    def letterbox_rect(self) -> QRect | None:
+        """Şu an uygulanan kırpma dikdörtgeni (yoksa None)."""
+        return QRect(*self._letterbox_key) if self._letterbox_key is not None else None
+
+    def _sync_letterbox_soon(self) -> None:
+        """Şimdi eşitle, mpv değişikliği uygulayınca (gerçek kenar payları güncellenince) bir kez daha."""
+        self._sync_letterbox()
+        if self._letterbox_fill and self._has_video:
+            QTimer.singleShot(180, self._sync_letterbox)
+            QTimer.singleShot(600, self._sync_letterbox)
+
+    def _sync_letterbox(self) -> None:
+        rect = self.video_rect() if self._letterbox_fill else None
+        if rect is not None and rect.width() >= self.width() - 1 and rect.height() >= self.height() - 1:
+            rect = None  # video yüzeyi zaten dolduruyor: şerit yok
+        key = (rect.x(), rect.y(), rect.width(), rect.height()) if rect is not None else None
+        if key == self._letterbox_key:
+            return
+        self._letterbox_key = key
+        if rect is None:
+            self.clearMask()
+        else:
+            self.setMask(QRegion(rect))
+        sub = getattr(self, "_sub_label", None)
+        if sub is not None and sub.isVisible():
+            self.set_subtitle(sub.text())
+        parent = self.parentWidget()
+        while parent is not None:  # açılan şeritlerin altındaki sahne/pencere zemini yeniden boyansın
+            parent.update()
+            if parent.isWindow():
+                break
+            parent = parent.parentWidget()
 
     def has_content(self) -> bool:
         return self._has_video
@@ -302,12 +400,13 @@ class MpvSurface(FileDropMixin, QWidget):
             return
         self._sub_label.setText(text)
         self._sub_label.adjustSize()
-        w = min(self.width() - 40, max(160, self._sub_label.sizeHint().width()))
-        self._sub_label.setFixedWidth(w)
+        area = self.letterbox_rect() or self.rect()  # kenar şeritleri kırpılmışsa altyazı videonun içinde kalır
+        w = min(area.width() - 40, max(160, self._sub_label.sizeHint().width()))
+        self._sub_label.setFixedWidth(max(40, w))
         self._sub_label.adjustSize()
         self._sub_label.move(
-            max(8, (self.width() - self._sub_label.width()) // 2),
-            max(8, self.height() - self._sub_label.height() - 18),
+            area.x() + max(8, (area.width() - self._sub_label.width()) // 2),
+            area.y() + max(8, area.height() - self._sub_label.height() - 18),
         )
         self._sub_label.show()
         self._sub_label.raise_()
@@ -464,6 +563,9 @@ class MpvSurface(FileDropMixin, QWidget):
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
+        self._sync_letterbox()
+        # mpv yeni boyuta bir an sonra uyar: gerçek kenar paylarıyla bir kez daha eşitle
+        QTimer.singleShot(160, self._sync_letterbox)
         sub = getattr(self, "_sub_label", None)
         if sub is not None and sub.isVisible():
             self.set_subtitle(sub.text())
@@ -606,6 +708,16 @@ class VideoSurfaceFallback(FileDropMixin, QWidget):
     context_requested = pyqtSignal(QPoint)
     zoom_changed = pyqtSignal()
     double_clicked = pyqtSignal()
+
+    # Kenar dolgusu arayüzü (MpvSurface ile aynı adlar): bu yüzey zaten saydam zemine çizer, kırpma gerekmez.
+    def set_letterbox_fill(self, on: bool) -> None:
+        pass
+
+    def video_rect(self) -> QRect | None:
+        return None
+
+    def letterbox_rect(self) -> QRect | None:
+        return None
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -1074,6 +1186,7 @@ class LivePlayer(QObject):
     speed_changed = pyqtSignal(float)
     loop_changed = pyqtSignal(bool)
     tracks_changed = pyqtSignal()  # ses/altyazı parça listesi veya seçimi değişti
+    small_frame = pyqtSignal(QImage)  # request_small_frame'in sonucu: oynayan karenin küçük kopyası
 
     # İş parçacığı güvenli köprü sinyalleri
     # NOT: time-pos intentionally NOT observed — her karede Python çağrısı CPU harcar.
@@ -1533,6 +1646,13 @@ class LivePlayer(QObject):
 
     # ------------------ Genel Oynatıcı Kontrolleri ------------------
 
+    def video_pixels(self) -> int:
+        """Oynayan videonun piksel sayısı (genişlik x yükseklik); bilinmiyorsa 0."""
+        try:
+            return int(float(mpv_get(self._mpv, "dwidth", 0)) * float(mpv_get(self._mpv, "dheight", 0)))
+        except (TypeError, ValueError):
+            return 0
+
     def position(self) -> int:
         if self._mpv is not None:
             try:
@@ -1645,6 +1765,66 @@ class LivePlayer(QObject):
             return False
         self.tracks_changed.emit()
         return True
+
+    # ------------------ Kenar dolgusu için küçük kare ------------------
+
+    @staticmethod
+    def _small_frame_from(shot, max_side: int) -> QImage | None:
+        """mpv `screenshot-raw` sonucu (bgr0) → küçük QImage; tam boy tampon tutulmaz. Her iş parçacığında çalışır."""
+        try:
+            w, h, stride = int(shot["w"]), int(shot["h"]), int(shot["stride"])
+            data = shot["data"]
+            if w < 2 or h < 2 or len(data) < stride * h or shot.get("format", "bgr0") not in ("bgr0", "bgra"):
+                return None
+            full = QImage(data, w, h, stride, QImage.Format.Format_RGB32)
+            k = min(1.0, max_side / float(max(w, h)))
+            small = full.scaled(max(1, round(w * k)), max(1, round(h * k)), Qt.AspectRatioMode.IgnoreAspectRatio,
+                                Qt.TransformationMode.FastTransformation)
+            return small.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)  # kopya: `data` ömründen bağımsız
+        except Exception:  # noqa: BLE001 — dolgu süs: kare alınamazsa poster kalır
+            return None
+
+    def grab_small_frame(self, max_side: int = 320) -> QImage | None:
+        """Oynayan videonun o anki karesinin küçük kopyası (altyazısız), HEMEN; alınamazsa None. 1080p'de ~30 ms
+        sürer (kare bellekte kopyalanır): arayüz için `request_small_frame` kullanılır."""
+        if self._mpv is None:
+            return None
+        try:
+            return self._small_frame_from(self._mpv.command("screenshot-raw", "video"), max_side)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def request_small_frame(self, max_side: int = 320) -> bool:
+        """Karenin küçük kopyasını arayüzü bekletmeden ister; sonuç `small_frame` sinyaliyle gelir.
+
+        Cam görünümünde videonun kenar şeritleri bu karenin bulanığıyla dolar (poster ilk karedir, çoğu videoda
+        siyahtır). Kare mpv'nin olay iş parçacığında alınıp küçültülür; arayüze yalnızca küçük kopya geçer."""
+        m = self._mpv
+        if m is None:
+            return False
+        entry = self._entry_id
+        async_cmd = getattr(m, "command_async", None)
+        if async_cmd is None:
+            frame = self.grab_small_frame(max_side)
+            if frame is not None:
+                self.small_frame.emit(frame)
+            return frame is not None
+
+        def done(error, result) -> None:
+            if error is not None or result is None or entry != self._entry_id:
+                return  # video değişti / kare yok
+            frame = self._small_frame_from(result, max_side)
+            if frame is not None:
+                try:
+                    self.small_frame.emit(frame)
+                except RuntimeError:  # oynatıcı bu arada silindi
+                    pass
+
+        try:
+            async_cmd("screenshot-raw", "video", callback=done)
+            return True
+        except Exception:  # noqa: BLE001
+            return False
 
     # ------------------ Kare kaydetme ------------------
 

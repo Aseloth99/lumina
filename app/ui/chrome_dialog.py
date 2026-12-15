@@ -18,7 +18,7 @@ Boyutlar, işletim sistemi çerçevesindeki gibi "içerik boyutu" olarak verilir
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QEvent, QPoint, QRectF, QSize, Qt
+from PyQt6.QtCore import QEasingCurve, QEvent, QPoint, QRectF, QSize, Qt, QVariantAnimation
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QAbstractButton, QApplication, QDialog, QFrame, QScrollArea, QVBoxLayout, QWidget
 
@@ -262,6 +262,43 @@ class ChromeDialog(_ChromeDialog):
         if not self.isVisible():
             self._prepare_geometry()
         return super().exec()
+
+    # ------------------------------------------------------------------ açılış belirmesi (1.1)
+    OPEN_FADE_MS = 130
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._fade_open()
+
+    def _fade_open(self) -> None:
+        """Pencere kısa bir belirmeyle açılır; "Animasyonları göster" kapalıyken anında."""
+        from app.ui.fade import animations_enabled
+
+        anim = getattr(self, "_cd_open_anim", None)
+        if anim is not None:
+            anim.stop()
+        if not animations_enabled():
+            self.setWindowOpacity(1.0)
+            return
+        if anim is None:
+            anim = self._cd_open_anim = QVariantAnimation(self)
+            anim.setDuration(self.OPEN_FADE_MS)
+            anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+            anim.setStartValue(0.0)
+            anim.setEndValue(1.0)
+            anim.valueChanged.connect(self._on_open_fade_step)
+        self.setWindowOpacity(0.0)
+        anim.start()
+
+    def _on_open_fade_step(self, value) -> None:
+        self.setWindowOpacity(float(value))
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        anim = getattr(self, "_cd_open_anim", None)
+        if anim is not None:
+            anim.stop()
+        self.setWindowOpacity(1.0)  # yeniden açılış yarı saydam bir pencereyle başlamasın
+        super().hideEvent(event)
 
     def open(self) -> None:  # noqa: A003
         if not self.isVisible():

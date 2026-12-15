@@ -85,6 +85,16 @@ class ScreenSizedWindowTest(unittest.TestCase):
         w._normal_geom = None
         w.setGeometry(100, 80, 1000, 700)
         pump()
+        # Önceki testin geri yüklemesi RESTORE_CHECK_MS sonra "ekranı kaplıyorsa küçült" denetimini kurar. Denetim
+        # beklenmezse bu testin ortasında çalışır (ör. test pencereyi bilerek ekran boyuna getirince onu küçültür):
+        # 6 koşuda 2 düşüş. Bekleyip bitmesini sağla, sonra başlangıç boyutunu yeniden kur.
+        from PyQt6.QtTest import QTest
+
+        from app.ui.frameless import RESTORE_CHECK_MS
+
+        QTest.qWait(RESTORE_CHECK_MS + 40)
+        w.setGeometry(100, 80, 1000, 700)
+        pump()
 
     def _glyph_says_restore(self) -> bool:
         from app.ui.icons import restore_icon

@@ -285,6 +285,11 @@ class StartupImportsTest(unittest.TestCase):
             "from app.ui.main_window import MainWindow\n"
             "w = MainWindow()\n"
             "print(json.dumps({m: m in sys.modules for m in ('cv2', 'numpy', 'rawpy', 'imagecodecs', 'app.core.hdr', 'app.ui.updates')}))\n"
+            # Bu test yalnızca içe aktarılanları ölçer. Betik pencereyi kapatmadan bitince yorumlayıcı kapanışında Qt
+            # nesneleri rastgele sırayla silinir ve süreç ara sıra erişim ihlaliyle ölüyordu (60 denemede 1; gerçek
+            # giriş noktasında, pencere kapanarak çıkarken hiç olmuyor): çıktıyı yazıp temizlik yapmadan çık.
+            "sys.stdout.flush()\n"
+            "os._exit(0)\n"
         )
         with tempfile.TemporaryDirectory() as tmp:
             env = dict(os.environ, APPDATA=tmp, LOCALAPPDATA=tmp, LUMINA_SANDBOX=tmp)

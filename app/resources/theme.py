@@ -345,18 +345,20 @@ def _base_stylesheet(theme: str, accent: str | None = None) -> str:
         stage_border = a(0.06)
         capsule_bg = p["sunken"]
         capsule_border = a(0.16)
-        nav_bg, nav_hover_bg = a(0.08), a(0.18)
-        nav_border, nav_hover_border = a(0.16), a(0.32)
+        # 1.1 tasarım dili: düğmeler dinlenirken kenarlıksız ve saydam ("subtle"), üzerine gelince hafif dolgu.
+        # Yazılı düğmeler (Sığdır/Doldur, hız) ince bir dolgu taşır: tıklanabilir oldukları yazıdan anlaşılmaz.
+        nav_bg, nav_hover_bg = a(0.06), a(0.12)
+        nav_border, nav_hover_border = "transparent", "transparent"
         nav_text, nav_hover_text = p["ink2"], "#ffffff"
-        nav_dis_text, nav_dis_border, nav_dis_bg = a(0.30), a(0.08), a(0.03)
-        arrow_bg, arrow_hover_bg = a(0.09), a(0.22)
-        arrow_border, arrow_hover_border = a(0.18), a(0.36)
-        arrow_dis_border, arrow_dis_bg = a(0.06), a(0.02)
-        icon_bg, icon_border, icon_hover_bg, icon_hover_border = a(0.07), a(0.14), a(0.18), a(0.30)
+        nav_dis_text, nav_dis_border, nav_dis_bg = a(0.30), "transparent", a(0.03)
+        arrow_bg, arrow_hover_bg = "transparent", a(0.10)
+        arrow_border, arrow_hover_border = "transparent", "transparent"
+        arrow_dis_border, arrow_dis_bg = "transparent", "transparent"
+        icon_bg, icon_border, icon_hover_bg, icon_hover_border = "transparent", "transparent", a(0.10), "transparent"
         icon_hover_text = "#ffffff"
         muted_bg, muted_border, muted_text = "rgba(239, 68, 68, 0.20)", "rgba(239, 68, 68, 0.45)", "#f87171"
-        active_bg, active_border, active_text = rgba(p["accent"], 0.35), p["accent_edge"], "#ffffff"
-        active_hover_bg, active_hover_border = rgba(p["accent"], 0.50), p["accent_hi"]
+        active_bg, active_border, active_text = rgba(p["accent"], 0.32), "transparent", "#ffffff"
+        active_hover_bg, active_hover_border = rgba(p["accent"], 0.44), "transparent"
         sys_hover = a(0.10)
         menu_bg, menu_border = p["raised"], p["border"]
         menu_text = p["text"]
@@ -375,18 +377,18 @@ def _base_stylesheet(theme: str, accent: str | None = None) -> str:
         stage_border = a(0.08)
         capsule_bg = "rgba(255, 255, 255, 0.94)"
         capsule_border = a(0.14)
-        nav_bg, nav_hover_bg = "rgba(255, 255, 255, 0.65)", "rgba(255, 255, 255, 0.92)"
-        nav_border, nav_hover_border = a(0.14), a(0.28)
+        nav_bg, nav_hover_bg = a(0.05), a(0.10)
+        nav_border, nav_hover_border = "transparent", "transparent"
         nav_text, nav_hover_text = p["ink"], p["text"]
-        nav_dis_text, nav_dis_border, nav_dis_bg = a(0.30), a(0.08), "rgba(255, 255, 255, 0.30)"
-        arrow_bg, arrow_hover_bg = "rgba(255, 255, 255, 0.65)", "rgba(255, 255, 255, 0.92)"
-        arrow_border, arrow_hover_border = a(0.14), a(0.28)
-        arrow_dis_border, arrow_dis_bg = a(0.08), "rgba(255, 255, 255, 0.30)"
-        icon_bg, icon_border, icon_hover_bg, icon_hover_border = "rgba(255, 255, 255, 0.65)", a(0.14), "rgba(255, 255, 255, 0.92)", a(0.28)
+        nav_dis_text, nav_dis_border, nav_dis_bg = a(0.30), "transparent", a(0.02)
+        arrow_bg, arrow_hover_bg = "transparent", a(0.08)
+        arrow_border, arrow_hover_border = "transparent", "transparent"
+        arrow_dis_border, arrow_dis_bg = "transparent", "transparent"
+        icon_bg, icon_border, icon_hover_bg, icon_hover_border = "transparent", "transparent", a(0.08), "transparent"
         icon_hover_text = p["text"]
         muted_bg, muted_border, muted_text = "rgba(254, 226, 226, 0.88)", "rgba(220, 38, 38, 0.38)", p["ink"]
-        active_bg, active_border, active_text = rgba(p["accent2"], 0.22), p["accent_edge"], p["accent_text"]
-        active_hover_bg, active_hover_border = rgba(p["accent2"], 0.32), p["accent_edge"]
+        active_bg, active_border, active_text = rgba(p["accent2"], 0.20), "transparent", p["accent_text"]
+        active_hover_bg, active_hover_border = rgba(p["accent2"], 0.30), "transparent"
         sys_hover = a(0.08)
         menu_bg, menu_border = p["raised"], p["border"]
         menu_text = p["ink"]
@@ -406,7 +408,6 @@ def _base_stylesheet(theme: str, accent: str | None = None) -> str:
         QWidget#centralContainer {{
             background: {container_bg};
             color: {p['text']};
-            border-top: 2px solid {p['accent']};
             border-radius: 10px;
         }}
         QWidget#stage {{
@@ -429,11 +430,15 @@ def _base_stylesheet(theme: str, accent: str | None = None) -> str:
             color: {nav_text};
             border: 1px solid {nav_border};
             border-radius: 6px;
-            padding: 4px 12px;
+            padding: 4px 14px;
             min-width: 52px;
             font-size: 12px;
             font-weight: 600;
         }}
+        /* bölmeli düğme (Sığdır | Doldur): iki yarım tek parça gibi durur */
+        QPushButton[role="nav"][seg="left"] {{ border-top-right-radius: 0px; border-bottom-right-radius: 0px; }}
+        QPushButton[role="nav"][seg="right"] {{ border-top-left-radius: 0px; border-bottom-left-radius: 0px; }}
+        QFrame#dockDivider {{ background: {rule}; border: none; }}
         QPushButton[role="nav"]:hover {{
             background-color: {nav_hover_bg};
             border: 1px solid {nav_hover_border};
@@ -445,8 +450,8 @@ def _base_stylesheet(theme: str, accent: str | None = None) -> str:
             background-color: {nav_dis_bg};
         }}
         QPushButton#btnPrev, QPushButton#btnNext {{
-            min-width: 34px;
-            max-width: 34px;
+            min-width: 36px;
+            max-width: 36px;
             background-color: {arrow_bg};
             border: 1px solid {arrow_border};
             border-radius: 6px;
@@ -467,6 +472,9 @@ def _base_stylesheet(theme: str, accent: str | None = None) -> str:
             border-radius: 6px;
             padding: 4px;
         }}
+        QPushButton[role="icon"]:pressed, QPushButton#btnPrev:pressed, QPushButton#btnNext:pressed {{
+            background-color: {a(0.05)};
+        }}
         QPushButton[role="icon"][compact="true"] {{
             padding: 1px;
             border-radius: 6px;
@@ -477,6 +485,12 @@ def _base_stylesheet(theme: str, accent: str | None = None) -> str:
             background-color: {icon_hover_bg};
             border: 1px solid {icon_hover_border};
             color: {icon_hover_text};
+        }}
+        /* Üzerine gelme dolgusu canlandırılan düğmeler (app/ui/motion.HoverFade): zemini düğmenin kendisi boyar.
+           Açık (active) düğmelerin `:hover` kuralı aşağıdadır ve bunu ezer (aynı özgüllük, sonra gelir). */
+        QPushButton[role="icon"][fade="true"]:hover, QPushButton[role="sys"][fade="true"]:hover,
+        QPushButton#btnPrev[fade="true"]:hover, QPushButton#btnNext[fade="true"]:hover {{
+            background: transparent;
         }}
         QPushButton[role="icon"][noaudio="true"], QPushButton[role="icon"][noaudio="true"]:hover {{
             background-color: transparent;
@@ -546,26 +560,25 @@ def _base_stylesheet(theme: str, accent: str | None = None) -> str:
         }}
         QPushButton[role="nav"][active="true"] {{
             background-color: {p['fill']};
-            border: 1px solid {p['accent_edge']};
+            border: 1px solid transparent;
             color: {p['on_fill']};
-            font-weight: 700;
+            font-weight: 600;
         }}
         QPushButton[role="nav"][active="true"]:hover {{
             background-color: {p['fill_hover']};
-            border: 1px solid {p['accent_edge']};
+            border: 1px solid transparent;
             color: {p['on_fill']};
         }}
         QLabel {{ color: {p['text']}; font-size: 13px; }}
         QLabel#brand {{
-            font-weight: 800;
-            font-size: 14px;
-            letter-spacing: 1.4px;
-            color: {p['accent_text']};
+            font-weight: 600;
+            font-size: 13px;
+            color: {p['text']};
         }}
-        QLabel#fileName {{ font-weight: 600; color: {p['text_muted']}; }}
+        QLabel#fileName {{ font-weight: 500; color: {p['text_muted']}; }}
         QFrame#fileChip QLabel#fileName {{ color: {file_chip_name}; }}
-        QLabel#counter {{ font-weight: 700; color: {p['text_muted']}; min-width: 48px; font-size: 12px; }}
-        QLabel#emptyTitle {{ font-size: 22px; font-weight: 700; color: {p['text']}; }}
+        QLabel#counter {{ font-weight: 500; color: {p['text_muted']}; min-width: 48px; font-size: 13px; }}
+        QLabel#emptyTitle {{ font-size: 20px; font-weight: 600; color: {p['text']}; }}
         QLabel#emptySub {{ font-size: 13px; color: {p['text_muted']}; }}
         QLabel#osdText {{ font-size: 15px; font-weight: 700; color: {p['text']}; background: transparent; }}
         /* menü ve ipucu: dört uygulamada aynı ölçü (MediaCompressor): 10 px köşe, 6 px dolgu, satır 8/28/8/16, 6 px köşe */
@@ -774,22 +787,29 @@ def glass_tokens(theme: str, accent: str | None = None) -> dict:
         t.update(
             lum_max=ceiling * GLASS_SAFETY, lum_min=0.0,
             saturation=1.50, tint="#161616", tint_amount=0.12, lift=0.075, blur_radius=3,
-            ambient_lum_max=ceiling * 0.32, ambient_lum_min=0.0, ambient_saturation=1.30,
-            ambient_tint="#101010", ambient_tint_amount=0.30, ambient_radius=7,
+            # 1.1: ortam fotoğrafın çevresini (sahnenin boşluklarını) de doldurur: düz siyah şerit yerine fotoğrafın
+            # kısık, bulanık renkleri. Üstünde doğrudan yazı yoktur (kapsüller kendi camını çizer): parlaklık sınırı
+            # yazı kontrastına değil göze göre seçildi (fotoğraftan belirgin biçimde koyu kalır).
+            ambient_lum_max=0.10, ambient_lum_min=0.0, ambient_saturation=1.20,
+            ambient_tint="#101010", ambient_tint_amount=0.16, ambient_radius=7,
             fallback=(18, 18, 18, 234),
+            stage_veil=(0, 0, 0, 34),  # sahnenin (fotoğrafın çevresinin) ortam üstündeki örtüsü: fotoğraf öne çıkar
             highlight=(255, 255, 255, 64), highlight_side=(255, 255, 255, 14), border=(255, 255, 255, 26),
             shadow=(0, 0, 0), shadow_alphas=(46, 30, 18, 9, 4),
-            btn_top="rgba(255, 255, 255, 0.10)", btn_bottom="rgba(255, 255, 255, 0.025)",
-            btn_hover_top="rgba(255, 255, 255, 0.16)", btn_hover_bottom="rgba(255, 255, 255, 0.06)",
-            btn_edge_hi="rgba(255, 255, 255, 0.20)", btn_edge_side="rgba(255, 255, 255, 0.09)",
-            btn_edge_lo="rgba(0, 0, 0, 0.42)",
-            btn_press_top="rgba(0, 0, 0, 0.34)", btn_press_bottom="rgba(0, 0, 0, 0.10)",
-            btn_press_edge_hi="rgba(0, 0, 0, 0.50)", btn_press_edge_lo="rgba(255, 255, 255, 0.14)",
-            sys_hover_top="rgba(255, 255, 255, 0.13)", sys_hover_bottom="rgba(255, 255, 255, 0.04)",
+            # 1.1: düğmeler düz ("subtle"): dinlenirken saydam (yazılı düğmede ince dolgu), üzerine gelince hafif örtü.
+            # Kabartma/göçük kenarlar kalktı; `*_top` ve `*_bottom` çiftleri aynı değerdedir (düz dolgu).
+            btn_top="rgba(255, 255, 255, 0.0)", btn_bottom="rgba(255, 255, 255, 0.0)",
+            btn_text_top="rgba(255, 255, 255, 0.07)", btn_text_bottom="rgba(255, 255, 255, 0.07)",
+            btn_hover_top="rgba(255, 255, 255, 0.11)", btn_hover_bottom="rgba(255, 255, 255, 0.11)",
+            btn_edge_hi="rgba(255, 255, 255, 0.0)", btn_edge_side="rgba(255, 255, 255, 0.0)",
+            btn_edge_lo="rgba(0, 0, 0, 0.0)",
+            btn_press_top="rgba(255, 255, 255, 0.05)", btn_press_bottom="rgba(255, 255, 255, 0.05)",
+            btn_press_edge_hi="rgba(0, 0, 0, 0.0)", btn_press_edge_lo="rgba(255, 255, 255, 0.0)",
+            sys_hover_top="rgba(255, 255, 255, 0.10)", sys_hover_bottom="rgba(255, 255, 255, 0.10)",
             # açık (active) düğme: vurgu tonlu, içe göçük (üstü koyu, altı açık); opak: simge kontrastı camdan bağımsız
             # (vurgu payı, paletin açık simge rengi her vurguda 3:1'in üstünde kalacak kadar: simge rengi iki görünümde aynı)
-            active_top=mix("#0a0a0a", p["accent"], 0.22), active_bottom=mix("#161616", p["accent"], 0.30),
-            active_hover_top=mix("#0c0c0c", p["accent"], 0.27), active_hover_bottom=mix("#1a1a1a", p["accent"], 0.36),
+            active_top=mix("#121212", p["accent"], 0.28), active_bottom=mix("#121212", p["accent"], 0.28),
+            active_hover_top=mix("#161616", p["accent"], 0.34), active_hover_bottom=mix("#161616", p["accent"], 0.34),
             # ayrıntı kartları: camın içine hafif gömülü kuyular (koyu örtü: üstündeki açık yazıların kontrastı artar)
             card="rgba(0, 0, 0, 0.18)", card_edge="rgba(255, 255, 255, 0.07)",
         )
@@ -801,17 +821,19 @@ def glass_tokens(theme: str, accent: str | None = None) -> dict:
             ambient_lum_max=1.0, ambient_lum_min=0.50, ambient_saturation=1.20,
             ambient_tint="#e4e4e4", ambient_tint_amount=0.50, ambient_radius=7,
             fallback=(250, 250, 250, 232),
+            stage_veil=(255, 255, 255, 60),
             highlight=(255, 255, 255, 235), highlight_side=(255, 255, 255, 120), border=(0, 0, 0, 30),
             shadow=(0, 0, 0), shadow_alphas=(26, 17, 10, 5, 2),
-            btn_top="rgba(255, 255, 255, 0.92)", btn_bottom="rgba(255, 255, 255, 0.50)",
-            btn_hover_top="rgba(255, 255, 255, 1.0)", btn_hover_bottom="rgba(255, 255, 255, 0.78)",
-            btn_edge_hi="rgba(255, 255, 255, 1.0)", btn_edge_side="rgba(0, 0, 0, 0.08)",
-            btn_edge_lo="rgba(0, 0, 0, 0.22)",
-            btn_press_top="rgba(0, 0, 0, 0.11)", btn_press_bottom="rgba(0, 0, 0, 0.03)",
-            btn_press_edge_hi="rgba(0, 0, 0, 0.24)", btn_press_edge_lo="rgba(255, 255, 255, 0.95)",
-            sys_hover_top="rgba(255, 255, 255, 0.95)", sys_hover_bottom="rgba(255, 255, 255, 0.55)",
-            active_top=mix("#ffffff", p["accent2"], 0.27), active_bottom=mix("#ffffff", p["accent2"], 0.13),
-            active_hover_top=mix("#ffffff", p["accent2"], 0.33), active_hover_bottom=mix("#ffffff", p["accent2"], 0.18),
+            btn_top="rgba(255, 255, 255, 0.0)", btn_bottom="rgba(255, 255, 255, 0.0)",
+            btn_text_top="rgba(255, 255, 255, 0.55)", btn_text_bottom="rgba(255, 255, 255, 0.55)",
+            btn_hover_top="rgba(255, 255, 255, 0.80)", btn_hover_bottom="rgba(255, 255, 255, 0.80)",
+            btn_edge_hi="rgba(255, 255, 255, 0.0)", btn_edge_side="rgba(0, 0, 0, 0.0)",
+            btn_edge_lo="rgba(0, 0, 0, 0.0)",
+            btn_press_top="rgba(255, 255, 255, 0.45)", btn_press_bottom="rgba(255, 255, 255, 0.45)",
+            btn_press_edge_hi="rgba(0, 0, 0, 0.0)", btn_press_edge_lo="rgba(255, 255, 255, 0.0)",
+            sys_hover_top="rgba(255, 255, 255, 0.80)", sys_hover_bottom="rgba(255, 255, 255, 0.80)",
+            active_top=mix("#ffffff", p["accent2"], 0.20), active_bottom=mix("#ffffff", p["accent2"], 0.20),
+            active_hover_top=mix("#ffffff", p["accent2"], 0.27), active_hover_bottom=mix("#ffffff", p["accent2"], 0.27),
             # ayrıntı kartları: camın üstünde hafif kabarık (açık örtü: üstündeki koyu yazıların kontrastı artar)
             card="rgba(255, 255, 255, 0.45)", card_edge="rgba(0, 0, 0, 0.07)",
         )
@@ -822,13 +844,22 @@ def glass_tokens(theme: str, accent: str | None = None) -> dict:
     t["active_text"] = readable("#ffffff" if dark else p["accent_text"], worst_active, 4.5)
     # Seçili metin düğmesi (Sığdır/Doldur): vurgu dolgusu, içe göçük. Beyaz yazıda üst koyulaşır, koyu yazıda alt
     # açılır; iki durumda da yazı kontrastı yalnızca artar.
-    if p["on_fill"] == "#ffffff":
-        t["fill_top"], t["fill_bottom"] = mix(p["fill"], "#000000", 0.20), p["fill"]
-        t["fill_hover_top"], t["fill_hover_bottom"] = mix(p["fill_hover"], "#000000", 0.20), p["fill_hover"]
-    else:
-        t["fill_top"], t["fill_bottom"] = p["fill"], mix(p["fill"], "#ffffff", 0.14)
-        t["fill_hover_top"], t["fill_hover_bottom"] = p["fill_hover"], mix(p["fill_hover"], "#ffffff", 0.14)
+    t["fill_top"] = t["fill_bottom"] = p["fill"]  # 1.1: düz dolgu (içe göçük geçiş kalktı)
+    t["fill_hover_top"] = t["fill_hover_bottom"] = p["fill_hover"]
     return t
+
+
+def hover_veil(theme: str, accent: str | None = None, glass: bool = False) -> tuple[int, int, int, int]:
+    """Araç/pencere düğmesinin üzerine gelme dolgusu (R, G, B, A 0-255). Stil sayfasındaki `:hover` zeminiyle aynı
+    renk: app/ui/motion.HoverFade bunu canlandırarak boyar."""
+    import re
+
+    p = palette(theme, accent)
+    if glass:
+        m = re.fullmatch(r"rgba\(\s*(\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\s*\)", glass_tokens(theme, accent)["btn_hover_top"])
+        if m:
+            return int(m.group(1)), int(m.group(2)), int(m.group(3)), round(float(m.group(4)) * 255)
+    return (255, 255, 255, 26) if p["is_dark"] else (0, 0, 0, 20)
 
 
 def glass_stylesheet(theme: str, accent: str | None = None) -> str:
@@ -853,13 +884,9 @@ def glass_stylesheet(theme: str, accent: str | None = None) -> str:
         f"border: 1px solid {g['btn_edge_side']}; border-top-color: {g['btn_press_edge_hi']}; "
         f"border-bottom-color: {g['btn_press_edge_lo']};"
     )
-    active = (
-        f"background: {raised(g['active_top'], g['active_bottom'])}; border: 1px solid {p['accent_edge']}; "
-        f"border-top-color: {mix(p['accent_edge'], '#000000', 0.35)};"
-    )
+    active = f"background: {raised(g['active_top'], g['active_bottom'])}; border: 1px solid transparent;"
     active_hover = (
-        f"background: {raised(g['active_hover_top'], g['active_hover_bottom'])}; border: 1px solid {p['accent_edge']}; "
-        f"border-top-color: {mix(p['accent_edge'], '#000000', 0.35)};"
+        f"background: {raised(g['active_hover_top'], g['active_hover_bottom'])}; border: 1px solid transparent;"
     )
     buttons = 'QPushButton[role="nav"], QPushButton[role="icon"]'
     muted_rule = _strict_block(_base_stylesheet(theme, accent), 'QPushButton[role="icon"][muted="true"]')
@@ -877,6 +904,7 @@ def glass_stylesheet(theme: str, accent: str | None = None) -> str:
             background: {raised(g['btn_top'], g['btn_bottom'])};
             {edges}
         }}
+        QPushButton[role="nav"] {{ background: {raised(g['btn_text_top'], g['btn_text_bottom'])}; }}
         QPushButton[role="nav"]:hover, QPushButton[role="icon"]:hover {{
             background: {raised(g['btn_hover_top'], g['btn_hover_bottom'])};
             {edges}
@@ -912,14 +940,12 @@ def glass_stylesheet(theme: str, accent: str | None = None) -> str:
         }}
         QPushButton[role="nav"][active="true"], QPushButton[role="nav"][active="true"]:pressed {{
             background: {raised(g['fill_top'], g['fill_bottom'])};
-            border: 1px solid {p['accent_edge']};
-            border-top-color: {mix(p['accent_edge'], '#000000', 0.35)};
+            border: 1px solid transparent;
             color: {p['on_fill']};
         }}
         QPushButton[role="nav"][active="true"]:hover {{
             background: {raised(g['fill_hover_top'], g['fill_hover_bottom'])};
-            border: 1px solid {p['accent_edge']};
-            border-top-color: {mix(p['accent_edge'], '#000000', 0.35)};
+            border: 1px solid transparent;
             color: {p['on_fill']};
         }}
         QPushButton[role="sys"]:hover {{

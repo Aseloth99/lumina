@@ -234,8 +234,10 @@ def compute_layers(spec: dict):
     p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
     stage_rect = spec["stage_rect"]
     if stage_rect is not None:
+        # Pencere modunda sahne saydamdır, üstünde yalnızca ince bir örtü vardır (Stage.paintEvent): cam da aynısını
+        # görür. Tam ekranda sahne düz siyahtır.
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(spec["stage_color"]))
+        p.setBrush(QColor(*tokens["stage_veil"]) if ambient is not None else QColor(spec["stage_color"]))
         p.drawRoundedRect(stage_rect, spec["stage_radius"], spec["stage_radius"])
     if spec["player_rect"] is None and spec["photo"] is not None:
         transform, clip = spec["photo"]
@@ -335,6 +337,7 @@ class GlassBackdrop(QObject):
         self._layer_gen = 0
         self._layer_pending = False
         self._source_dirty = False  # yeni görüntü: küçük kopya, gezinme durulunca çıkarılır
+        self._video_frame = False  # kaynak oynayan videonun karesi mi (set_video_frame)
         self._closed = False  # pencere kapanıyor: hiçbir iş yeniden başlamaz
         self._ambient: QImage | None = None
         self._glass: QImage | None = None
@@ -382,6 +385,7 @@ class GlassBackdrop(QObject):
             self._meta = None
             self._source = None
             self._source_key = None
+            self._video_frame = False
             self._source_pending = self._layer_pending = self._source_dirty = False
             self._source_gen += 1
             self._layer_gen += 1
@@ -437,6 +441,8 @@ class GlassBackdrop(QObject):
         (tuşa basılı tutmak) hiç cam işi yapılmaz ve tam boy görüntüler kuyrukta bekletilmez."""
         if not self.enabled or self._closed:
             return
+        if self._video_frame:
+            return  # oynayan videonun karesi kaynak: tuvaldeki poster onu ezmez (set_video_frame(None) geri verir)
         pix = self._current_pixmap()
         key = pix.cacheKey() if pix is not None else None
         if key is not None and key == self._source_key and (
@@ -453,6 +459,28 @@ class GlassBackdrop(QObject):
         else:
             self._source_dirty = True
         self.schedule()
+
+    def set_video_frame(self, image: QImage | None) -> None:
+        """Oynayan videonun küçük karesi (LivePlayer.grab_small_frame) kaynak olur: kenar şeritleri ve pencere zemini
+        videonun o anki renkleriyle dolar. `None`: kaynak yeniden tuvaldeki görüntüdür (video bitti / fotoğrafa geçildi)."""
+        if not self.enabled or self._closed:
+            return
+        if image is None or image.isNull():
+            if self._video_frame:
+                self._video_frame = False
+                self._source_key = None
+                self.source_changed()
+            return
+        self._video_frame = True
+        self._source = image
+        self._source_key = None
+        self._source_gen += 1
+        self._layer_gen += 1
+        self._source_dirty = self._source_pending = self._layer_pending = False
+        self.recompute()
+
+    def has_video_frame(self) -> bool:
+        return self._video_frame
 
     def _start_source_job(self) -> None:
         self._source_dirty = False
@@ -865,14 +893,13 @@ class ShadowPainter(QObject):
         painter = QPainter(host)
         painter.setClipRegion(event.region())
         if self._ambient and backdrop.has_ambient() and not host.window().isFullScreen():
-            # pencere zemini: yuvarlak köşeler içinde ortam; üstte 2 px vurgu çizgisi (stil sayfasınınki örtülür)
+            # pencere zemini: yuvarlak köşeler içinde ortam (1.1: üstteki 2 px vurgu çizgisi kalktı)
             rect = QRectF(host.rect())
             clip = capsule_path(rect, 10.0)
             painter.save()
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setClipPath(clip, Qt.ClipOperation.IntersectClip)
             backdrop.paint_ambient(painter, host)
-            painter.fillRect(QRectF(0, 0, rect.width(), 2.0), QColor(backdrop.palette()["accent"]))
             painter.restore()
         tokens = backdrop.tokens()
         for child in self._children():

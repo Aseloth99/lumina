@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import struct
 import tempfile
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -203,12 +204,33 @@ def write_jpeg_orientation(src: Path, dst: Path, orientation: int) -> None:
     _atomic_write(Path(dst), out)
 
 
+REPLACE_RETRIES = 12
+REPLACE_RETRY_DELAY = 0.08  # sn; toplam ~1 sn
+
+
+def replace_with_retry(tmp: str | os.PathLike, dst: str | os.PathLike) -> None:
+    """`os.replace`, Windows'ta hedef o an başka bir okuyucu tarafından açıksa kısa aralıklarla yeniden dener.
+
+    Windows, açık bir dosyanın yerine yazmayı reddeder (PermissionError). Lumina aynı dosyayı kendisi de okur (klasör
+    taraması çekim tarihini, film şeridi küçük resmi, Ayrıntılar EXIF'i okurken); antivirüs ve dizin oluşturucu da
+    okur. Okuma milisaniyeler sürer: tek denemede "Döndürme kaydedilemedi" demek yerine beklenir. Arka plan iş
+    parçacığında çağrılır (EditWorker): beklemek arayüzü dondurmaz."""
+    for attempt in range(REPLACE_RETRIES):
+        try:
+            os.replace(tmp, dst)
+            return
+        except PermissionError:
+            if attempt == REPLACE_RETRIES - 1:
+                raise
+            time.sleep(REPLACE_RETRY_DELAY)
+
+
 def _atomic_write(dst: Path, data: bytes) -> None:
     fd, tmp = tempfile.mkstemp(dir=str(dst.parent), suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
-        os.replace(tmp, dst)
+        replace_with_retry(tmp, dst)
     except BaseException:
         try:
             os.unlink(tmp)
@@ -280,7 +302,7 @@ def _save_pil(img: Image.Image, dest: Path, exif: Image.Exif | None = None, meta
                 info.add_itxt("XML:com.adobe.xmp", xmp)
                 meta["pnginfo"] = info
             img.save(tmp, format="PNG", optimize=True, **meta)
-        os.replace(tmp, dest)
+        replace_with_retry(tmp, dest)
     except BaseException:
         try:
             os.unlink(tmp)

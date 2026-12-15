@@ -562,9 +562,16 @@ class FramelessWindow(QMainWindow):
         surface = getattr(player, "widget", None) if player is not None else None
         canvas = getattr(self, "canvas", None)
         viewport = canvas.viewport() if canvas is not None and hasattr(canvas, "viewport") else None
+        # Kenar şeritleri kırpılmış videoda (MpvSurface.set_letterbox_fill) şeritlerin üstündeki olay sahneye düşer;
+        # sahne onu video yüzeyine iletir (Stage._forward_to_surface): şerit de video yüzeyi sayılır. Sayılmazsa
+        # şeride çift tık "başlık çubuğu çift tıkı" olur: pencere büyür, ilk tıkın duraklatması da geri alınmaz.
+        stage = getattr(self, "stage", None)
+        letterboxed = getattr(stage, "_letterboxed_surface", None)
         curr = obj
         while isinstance(curr, QWidget) and curr is not self:
             if curr is surface or curr is canvas or curr is viewport:
+                return True
+            if curr is stage and letterboxed is not None and letterboxed() is not None:
                 return True
             curr = curr.parentWidget()
         return False

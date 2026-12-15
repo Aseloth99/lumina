@@ -119,9 +119,13 @@ class DockFitTest(unittest.TestCase):
         _pump(20)
 
     def _settle(self) -> None:
-        _pump(10)
-        self.win._relayout_shell()
-        _pump(20)
+        # Boyut değişimi → yerleşim → sahne boyutu → çubuk sığdırma zinciri birkaç olay turu ister. Sabit kısa bekleme
+        # makine yük altındayken (başka testler koşarken) yetmiyor, çubuk bir önceki dar genişliğe göre sığdırılmış
+        # kalıyordu (21 koşuda 1 düşüş): yerleşim iki kez istenir, araya olay turları girer.
+        for _ in range(2):
+            _pump(15)
+            self.win._relayout_shell()
+        _pump(30)
 
     def _assert_fits(self, label: str) -> None:
         w = self.win

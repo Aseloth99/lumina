@@ -624,33 +624,45 @@ class GlassWindowTest(unittest.TestCase):
         return [img.pixelColor(x, y).getRgb()[:3] for x, y in points]
 
     def test_stage_ground_does_not_depend_on_the_previous_photo(self) -> None:
-        """Hata (1.0.18, yeniden üretildi): sahne saydamdı, altındaki bulanık "ortam" katman yenilenince yeniden
-        boyanmıyordu; dar bir fotoğrafın iki yanında ÖNCEKİ fotoğrafın rengi kalıyordu (aynı fotoğraf soldan ve
-        sağdan gelince farklı zeminle görünüyordu). Sahne cam açıkken düz, nötr zeminini kendisi boyar."""
-        w = self.win
-        a = QImage(500, 1800, QImage.Format.Format_RGB32)
-        a.fill(QColor("#101010"))
-        a = QPixmap.fromImage(a)
+        """Hata (1.0.18, yeniden üretildi): sahne saydamdır, boşluklarında (dar fotoğrafın iki yanı) pencere zeminindeki
+        bulanık "ortam" katmanı görünür; katman yenilenince sahne bölgesi yeniden boyanmıyordu ve ÖNCEKİ fotoğrafın
+        rengi kalıyordu (aynı fotoğraf soldan ve sağdan gelince farklı zeminle görünüyordu).
 
-        def loud(color: str) -> QPixmap:
+        1.1: boşluklar O ANKİ fotoğrafın bulanığıyla dolar (düz siyah/beyaz şerit yok). Pencerenin gerçek arka belleği
+        sıfırdan çizimle aynıdır ve önceki fotoğraftan bağımsızdır."""
+        w = self.win
+
+        def flat(color: str) -> QPixmap:
             img = QImage(500, 1800, QImage.Format.Format_RGB32)
             img.fill(QColor(color))
             return QPixmap.fromImage(img)
 
+        a = flat("#2060c0")
         so = w.stage.mapTo(w, QPoint(0, 0))
         y = so.y() + w.stage.height() // 2
         points = [(so.x() + 30, y), (so.x() + w.stage.width() - 30, y)]  # fotoğrafın solunda ve sağında sahne
-        stage = QColor(theme.palette(w._resolved_theme(), w.accent)["stage"]).getRgb()[:3]
+
+        def near(p, q) -> bool:
+            return all(abs(x - z) <= 2 for x, z in zip(p, q))
+
         seen = []
-        for previous in ("#00ff00", "#ff0000", "#0040ff"):
-            self.show_photo(loud(previous))
+        for previous in ("#00ff00", "#ff0000", "#f0f0f0"):
+            self.show_photo(flat(previous))
             _pump(260)  # ortam geçişi bitsin: eski zemin belleğe yazılmış olsun
             self.show_photo(a)
             _pump(260)
-            seen.append(self._screen_pixels(points))
-        for pixels in seen:
-            self.assertEqual(pixels, [stage, stage], "sahne zemini önceki fotoğraftan bağımsız, düz")
-        self.assertEqual(w.grab().toImage().pixelColor(*points[0]).getRgb()[:3], stage, "sıfırdan çizim de aynı")
+            screen = self._screen_pixels(points)
+            fresh = [w.grab().toImage().pixelColor(*pt).getRgb()[:3] for pt in points]
+            for got, want in zip(screen, fresh):
+                self.assertTrue(near(got, want), f"arka bellek eski zemini tutuyor: {got} != {want} (önceki {previous})")
+            seen.append(screen)
+        for pixels in seen[1:]:
+            for got, want in zip(pixels, seen[0]):
+                self.assertTrue(near(got, want), f"zemin önceki fotoğrafa bağlı: {seen}")
+        r, g, b = seen[0][0]
+        self.assertGreater(b, r + 12, f"boşluk fotoğrafın (mavi) bulanığıyla dolmalı, düz gri/siyah değil: {seen[0]}")
+        stage = QColor(theme.palette(w._resolved_theme(), w.accent)["stage"]).getRgb()[:3]
+        self.assertFalse(near(seen[0][0], stage), "düz sahne rengi değil")
 
     def test_fast_browsing_does_no_glass_work(self) -> None:
         """Tuşa basılı tutarak gezinme: her görüntüde iş kuyruğa girmez (tam boy görüntüler bekletilmez); durulunca

@@ -30,8 +30,8 @@ from PyQt6.QtGui import (
     QImage,
     QKeySequence,
     QPainter,
-    QRegion,
     QShortcut,
+    QTransform,
 )
 from PyQt6.QtWidgets import (
     QApplication,
@@ -48,6 +48,7 @@ from PyQt6.QtWidgets import (
 )
 from app.core import startup_trace
 from app.ui.hover_fix import settle_hover
+from app.ui.menu_style import compact_menu
 from app.core.settings_store import make_settings
 from app.core.version import (
     get_version,
@@ -130,6 +131,7 @@ from app.ui.icons import (
     accent_dot_icon,
     arrow_icon,
     chevron_horizontal_icon,
+    crop_icon,
     language_flag_icon,
     folder_icon,
     frame_step_icon,
@@ -216,19 +218,6 @@ _DRAG_EVENT_TYPES = frozenset(
     {QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.DragLeave, QEvent.Type.Drop}
 )
 
-
-def compact_menu(menu: QMenu) -> None:
-    """Uzun menüyü ve alt menülerini sıkı satırlarla çizdirir (theme.py: `QMenu[compact="true"]`).
-
-    Özellik stil sayfası uygulandıktan sonra verildiği için yeniden cilalanır; yoksa satırlar eski boyda kalır.
-    """
-    stack = [menu]
-    while stack:
-        m = stack.pop()
-        m.setProperty("compact", True)
-        m.style().unpolish(m)
-        m.style().polish(m)
-        stack.extend(a.menu() for a in m.actions() if a.menu() is not None)
 
 class MainWindow(MediaActionsMixin, FramelessWindow):
     def __init__(self, initial_path: str | None = None) -> None:
@@ -577,6 +566,81 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
             self._fs_mode_active = False
             self._exit_fullscreen_mode()
             self._sync_notice_row()
+        self._sync_letterbox_fill()
+
+    # -- videonun kenar şeritleri: oynayan karenin bulanığı (cam görünümü, pencere modu)
+    VIDEO_AMBIENT_MS = 2000  # kare bu aralıkla yenilenir (1080p'ye kadar)
+    VIDEO_AMBIENT_SLOW = ((2_100_000, 2000), (4_200_000, 3500))  # (en çok piksel, aralık); daha büyüğü 6 sn
+
+    def _video_ambient_interval(self) -> int:
+        """Kare mpv'nin iş parçacığında tam boy kopyalanır (4K'da ~33 MB): büyük videoda seyrek alınır."""
+        pixels = self.player.video_pixels() if hasattr(self.player, "video_pixels") else 0
+        for limit, ms in self.VIDEO_AMBIENT_SLOW:
+            if pixels <= limit:
+                return ms
+        return 6000
+
+    def _on_stage_page_for_glass(self, *_args) -> None:
+        """Sahne videodan fotoğrafa (ya da boş ekrana) döndü: camın kaynağı yeniden tuvaldeki görüntüdür. Videoya
+        dönüldü (ör. duraklatılmış video sürdürüldü): kare yenileme yeniden başlar."""
+        if self.stage.stack.currentWidget() is self.player.widget:
+            self._start_video_ambient()
+            return
+        timer = getattr(self, "_video_ambient_timer", None)
+        if timer is not None:
+            timer.stop()
+        self.glass_backdrop.set_video_frame(None)
+
+    def _start_video_ambient(self) -> None:
+        """Video başladı: ilk kareyi kısa bir süre sonra al (poster çoğu videoda siyah ilk karedir), sonra aralıkla."""
+        timer = getattr(self, "_video_ambient_timer", None)
+        if timer is None:
+            timer = self._video_ambient_timer = QTimer(self)
+            timer.timeout.connect(self._tick_video_ambient)
+        timer.setInterval(self.VIDEO_AMBIENT_MS)
+        self._video_ambient_pos = None
+        timer.start()
+        QTimer.singleShot(450, self._tick_video_ambient)
+
+    def _video_ambient_wanted(self) -> bool:
+        if not getattr(self, "_glass_on", False) or self.isFullScreen() or not self.isVisible() or self.isMinimized():
+            return False
+        surface = self.player.widget
+        if self.stage.stack.currentWidget() is not surface:
+            return False
+        rect_of = getattr(surface, "letterbox_rect", None)
+        return rect_of is not None and rect_of() is not None  # şerit yoksa (video sahneyi dolduruyor) iş yapılmaz
+
+    def _tick_video_ambient(self) -> None:
+        backdrop = self.glass_backdrop
+        sync = getattr(self.player.widget, "_sync_letterbox", None)
+        if sync is not None:
+            sync()  # mpv'nin bildirdiği güncel kenar paylarıyla (video boyutu oynarken değişebilir)
+        timer = getattr(self, "_video_ambient_timer", None)
+        if not self._video_ambient_wanted():
+            if self.stage.stack.currentWidget() is not self.player.widget:
+                if timer is not None:
+                    timer.stop()
+                backdrop.set_video_frame(None)  # fotoğrafa dönüldü: kaynak yine tuvaldeki görüntü
+            return
+        if timer is not None and timer.interval() != self._video_ambient_interval():
+            timer.setInterval(self._video_ambient_interval())
+        position = self.player.position()
+        if not self._playing and backdrop.has_video_frame() and position == getattr(self, "_video_ambient_pos", None):
+            return  # duraklatılmış ve aynı kare: yeniden alma (sarınca / kare adımında konum değişir, yenilenir)
+        self._video_ambient_pos = position
+        self.player.request_small_frame()  # sonuç: _on_video_small_frame (arayüz beklemez)
+
+    def _on_video_small_frame(self, frame) -> None:
+        if self._video_ambient_wanted():
+            self.glass_backdrop.set_video_frame(frame)
+
+    def _sync_letterbox_fill(self) -> None:
+        """Videonun siyah kenar şeritleri yalnızca cam görünümü açıkken ve pencere modunda kırpılır (yerlerinde
+        videonun bulanık posteri görünür); tam ekranda video siyah zeminde, tam boy çizilir."""
+        player = getattr(self, "player", None)
+        if player is not None and hasattr(player.widget, "set_letterbox_fill"):
+            player.widget.set_letterbox_fill(bool(getattr(self, "_glass_on", False)) and not self.isFullScreen())
 
     def _sync_fullscreen_button(self) -> None:
         """btn_full butonunun active property'sini pencerenin gerçek tam ekran durumuna göre ayarla.
@@ -726,14 +790,21 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         self.brand_bar.setFixedHeight(36)
         self.stage.brand_bar = self.brand_bar
         brand_layout = QHBoxLayout(self.brand_bar)
-        brand_layout.setContentsMargins(12, 0, 12, 0)
-        brand_layout.setSpacing(0)
+        brand_layout.setContentsMargins(11, 0, 13, 0)
+        brand_layout.setSpacing(7)
+
+        # Marka işareti: vurgu renginde dört köşeli yıldız (boş ekrandaki süsle aynı çizim)
+        self.lbl_mark = QLabel()
+        self.lbl_mark.setObjectName("brandMark")
+        self.lbl_mark.setFixedSize(16, 16)
+        self.lbl_mark.setStyleSheet("background: transparent;")
+        brand_layout.addWidget(self.lbl_mark)
 
         self.lbl_brand = QLabel()
         self.lbl_brand.setObjectName("brand")
         self.lbl_brand.setStyleSheet(
-            f"color: {theme_mod.palette('dark', self.accent)['accent_text']}; font-weight: 800; font-size: 14px; "
-            "letter-spacing: 1.6px; background: transparent;"
+            f"color: {theme_mod.palette('dark', self.accent)['text']}; font-weight: 600; font-size: 13px; "
+            "letter-spacing: 0.4px; background: transparent;"
         )
         brand_layout.addWidget(self.lbl_brand)
 
@@ -870,6 +941,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         self.player.finished.connect(self._on_playback_finished)
         self.player.failed.connect(self._on_playback_failed)
         self.player.started.connect(self._on_playback_started)
+        self.player.small_frame.connect(self._on_video_small_frame)
         self.player.loading.connect(self._set_play_loading)
         self.player.progress.connect(self._on_play_progress)
         self.player.widget.clicked.connect(self._on_video_clicked)
@@ -912,11 +984,12 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         self.btn_prev = QPushButton()
         self.btn_prev.setObjectName("btnPrev")
         self.btn_prev.setProperty("role", "nav")
-        self.btn_prev.setFixedSize(34, 30)
+        self.btn_prev.setFixedSize(36, 32)
         self.btn_prev.setIconSize(QSize(20, 20))
         self.btn_prev.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.btn_prev.setAutoDefault(False)
         self.btn_prev.clicked.connect(self.prev_image)
+        self._fade_hover(self.btn_prev)
         dock.addWidget(self.btn_prev)
 
         self.lbl_counter = QLabel("")
@@ -928,12 +1001,14 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         self.btn_next = QPushButton()
         self.btn_next.setObjectName("btnNext")
         self.btn_next.setProperty("role", "nav")
-        self.btn_next.setFixedSize(34, 30)
+        self.btn_next.setFixedSize(36, 32)
         self.btn_next.setIconSize(QSize(20, 20))
         self.btn_next.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.btn_next.setAutoDefault(False)
         self.btn_next.clicked.connect(self.next_image)
+        self._fade_hover(self.btn_next)
         dock.addWidget(self.btn_next)
+        dock.addWidget(self._dock_divider())
 
         self.btn_motion = make_live_orb(self.bottom_dock)
         self.btn_motion.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -941,7 +1016,8 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         self.bottom_dock.orb = self.btn_motion
         dock.addWidget(self.btn_motion, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        self.btn_audio = self._icon_button(self.toggle_mute)
+        # ses düğmesinin kendi zeminli durumları var (kısık: kırmızı, sessiz video: kesikli): dolgusunu stil sayfası verir
+        self.btn_audio = self._icon_button(self.toggle_mute, fade=False)
         self.btn_audio.setMouseTracking(True)
         self.btn_audio.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.btn_audio.installEventFilter(self)
@@ -954,23 +1030,39 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         self.btn_zoom_in = self._icon_button(lambda: self._zoom_by(1.2))
         dock.addWidget(self.btn_zoom_in)
 
+        # Sığdır | Doldur: bölmeli tek düğme (aralarında boşluk yok; iç köşeler düz: theme `seg`)
+        self.fit_segment = QWidget()
+        self.fit_segment.setObjectName("fitSegment")
+        self.fit_segment.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        seg = QHBoxLayout(self.fit_segment)
+        seg.setContentsMargins(0, 0, 0, 0)
+        seg.setSpacing(1)
+
         self.btn_fit = QPushButton()
         self.btn_fit.setProperty("role", "nav")
-        self.btn_fit.setFixedHeight(30)
+        self.btn_fit.setProperty("seg", "left")
+        self.btn_fit.setFixedHeight(32)
         self.btn_fit.setMinimumWidth(56)
         self.btn_fit.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.btn_fit.setAutoDefault(False)
         self.btn_fit.clicked.connect(self._on_fit_clicked)
-        dock.addWidget(self.btn_fit)
+        seg.addWidget(self.btn_fit)
 
         self.btn_fill = QPushButton()
         self.btn_fill.setProperty("role", "nav")
-        self.btn_fill.setFixedHeight(30)
+        self.btn_fill.setProperty("seg", "right")
+        self.btn_fill.setFixedHeight(32)
         self.btn_fill.setMinimumWidth(56)
         self.btn_fill.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.btn_fill.setAutoDefault(False)
         self.btn_fill.clicked.connect(self._on_fill_clicked)
-        dock.addWidget(self.btn_fill)
+        seg.addWidget(self.btn_fill)
+        dock.addWidget(self.fit_segment)
+
+        # Kırp: sağ tık menüsünde gizliydi; fotoğrafta alt çubukta da durur (video/GIF'te gizli)
+        self.btn_crop = self._icon_button(self._crop_from_button)
+        dock.addWidget(self.btn_crop)
+        dock.addWidget(self._dock_divider())
 
         self.btn_info = self._icon_button(self.toggle_details)
         dock.addWidget(self.btn_info)
@@ -1007,7 +1099,8 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         # (şerit düğmesi, hız, döndür, yakınlaştır/uzaklaştır, kare adımı, çöp kutusu, en son ayrıntılar; şerit
         # düğmesi dışında hepsinin kısayolu var).
         self.bottom_dock.set_optional_groups([
-            [self.btn_strip], [self.btn_speed], [self.btn_rot_right], [self.btn_zoom_out, self.btn_zoom_in],
+            [self.btn_strip], [self.btn_speed], [self.btn_crop], [self.btn_rot_right],
+            [self.btn_zoom_out, self.btn_zoom_in],
             [self.btn_frame_back, self.btn_frame_fwd], [self.btn_trash], [self.btn_info],
         ])
         self.bottom_dock.watch_items()
@@ -1069,6 +1162,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         self.canvas.horizontalScrollBar().valueChanged.connect(backdrop.schedule)
         self.canvas.verticalScrollBar().valueChanged.connect(backdrop.schedule)
         self.stage.stack.currentChanged.connect(backdrop.schedule)
+        self.stage.stack.currentChanged.connect(self._on_stage_page_for_glass)
         self._glass_watch = GeometryWatcher(
             (self.container, self.viewer, self.stage, self.canvas.viewport()), backdrop.schedule, self
         )
@@ -1084,20 +1178,12 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         return 14.0 if widget.objectName() == "detailsPanel" else 18.0
 
     def _repaint_glass(self) -> None:
-        """Katman yenilendi: cam yüzeyler ve pencere zemini yeniden boyanır. Sahne (fotoğraf/video) bölgesi
-        boyanmaz: katman orada yalnızca üstteki kapsüllerde (ekran üstü bilgi, bildirim) görünür."""
+        """Katman yenilendi: cam yüzeyler, pencere zemini ve sahne yeniden boyanır. Sahne saydamdır, boşluklarında
+        (fotoğrafın yanları) pencere zeminindeki ortam katmanı görünür: sahne bölgesi boyanmazsa önceki fotoğrafın
+        bulanığı orada kalır (1.0.18 hatası)."""
         container = getattr(self, "container", None)
         if container is not None:
-            region = QRegion(container.rect())
-            stage = getattr(self, "stage", None)
-            if stage is not None and stage.isVisible() and stage.window() is container.window():
-                solid = stage.glass_solid()
-                if solid and getattr(self, "_stage_was_solid", False):
-                    # Sahne düz zeminini kendisi boyuyor ve boyamaya devam ediyor: altındaki ortam görünmez
-                    region -= QRegion(QRect(stage.mapTo(container, QPoint(0, 0)), stage.size()))
-                # Değilse (ortam yeni geldi / gitti, cam kapandı) sahne bölgesi de boyanır: eski zemin kalmasın
-                self._stage_was_solid = solid
-            container.update(region)
+            container.update()
         widgets = [
             getattr(self, name, None)
             for name in ("brand_bar", "nav_bar", "file_chip", "details", "dock_wrap", "bottom_dock", "busy_chip")
@@ -1118,15 +1204,39 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
     def glass_look(self) -> bool:
         return bool(self._glass_on)
 
-    def _icon_button(self, slot) -> QPushButton:
+    def _dock_divider(self) -> QFrame:
+        """Alt çubukta düğme grupları arasındaki ince dikey çizgi."""
+        line = QFrame()
+        line.setObjectName("dockDivider")
+        line.setFixedSize(1, 18)
+        return line
+
+    def _hover_color(self) -> QColor:
+        """Düğmelerin üzerine gelme dolgusu (o anki tema ve cam görünümü): motion.HoverFade bunu canlandırır."""
+        color = getattr(self, "_hover_veil_color", None)
+        if color is None:
+            color = self._hover_veil_color = QColor(
+                *theme_mod.hover_veil(self._resolved_theme(), self.accent, bool(getattr(self, "_glass_on", False)))
+            )
+        return color
+
+    def _fade_hover(self, btn: QPushButton) -> QPushButton:
+        from app.ui.motion import HoverFade
+
+        HoverFade(btn, self._hover_color)
+        return btn
+
+    def _icon_button(self, slot, fade: bool = True) -> QPushButton:
         btn = QPushButton()
         btn.setProperty("role", "icon")
-        btn.setIconSize(QSize(19, 19))
-        btn.setFixedSize(34, 30)
+        btn.setIconSize(QSize(20, 20))
+        btn.setFixedSize(36, 32)
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
         btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         btn.setAutoDefault(False)
         btn.clicked.connect(slot)
+        if fade:
+            self._fade_hover(btn)
         return btn
 
     def _transport_button(self, slot) -> QPushButton:
@@ -1182,9 +1292,11 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         btn.setProperty("role", "sys")
         # 36 px'lik kapsülde üstte/altta 4 px pay; marka kapsülünün yazısının yanında küçük kalmasın (30x26 / 14 px idi).
         btn.setFixedSize(34, 28)
-        btn.setIconSize(QSize(16, 16))
+        btn.setIconSize(QSize(16, 16))  # beş uygulamada ortak ölçü; küçük kalan glifler çizimde büyütüldü (icons._grow)
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
         btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        if cls is QPushButton:  # kapat düğmesi (HoverGlyphButton) kırmızı zeminini stil sayfasından alır
+            self._fade_hover(btn)
         return btn
 
     def _resolved_theme(self) -> str:
@@ -1223,6 +1335,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         _polish(self.btn_full)
         self._bind_toggle_icon(self.btn_info, info_icon)
         self.btn_trash.setIcon(trash_icon(ink))
+        self.btn_crop.setIcon(crop_icon(ink))
         if hasattr(self, "btn_folder"):
             self.btn_folder.setIcon(folder_icon(ink))
         self._refresh_audio_control()
@@ -1518,8 +1631,13 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         if hasattr(self, "file_chip"):
             _polish(self.file_chip)
         self.lbl_brand.setStyleSheet(
-            f"color: {pal['accent_text']}; font-weight: 800; font-size: 14px; "
-            "letter-spacing: 1.6px; background: transparent;"
+            f"color: {pal['text']}; font-weight: 600; font-size: 13px; "
+            "letter-spacing: 0.4px; background: transparent;"
+        )
+        from app.ui.icons import sparkle_icon
+
+        self.lbl_mark.setPixmap(
+            sparkle_icon(QColor(pal["accent_text"])).pixmap(QSize(16, 16), self.devicePixelRatioF())
         )
         fill = QColor(pal["stage"])
         bg_hex = "#FF" + pal["stage"].lstrip("#").upper()
@@ -1544,7 +1662,9 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         if self.gallery is not None:
             self.gallery.set_palette(pal)
         self.details.apply_chrome(resolved == "dark")
+        self._hover_veil_color = None  # tema/cam değişti: üzerine gelme dolgusu yeniden okunur
         self.glass_backdrop.configure(self._glass_on, resolved, self.accent)
+        self._sync_letterbox_fill()
         self.details.set_glass_look(self._glass_on)
         self.bottom_dock.set_glass_look(self._glass_on)
         self._repaint_glass()
@@ -1587,6 +1707,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         self.btn_full.setToolTip(f"{self.t('fullscreen')} (F11)")
         self.btn_info.setToolTip(f"{self.t('info')} (I / Alt+Enter)")
         self.btn_trash.setToolTip(f"{self.t('delete')} (Del / Shift+Del)")
+        self.btn_crop.setToolTip(self.t("crop").rstrip("…. "))
         self._refresh_transport_controls()
         if hasattr(self, "btn_folder"):
             self.btn_folder.setToolTip(f"{self.t('open_dir')} (Ctrl+E) · {self.t('open_folder')} (Ctrl+Shift+O)")
@@ -2057,6 +2178,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         add(menu_icon("trash_forever"), self.t("permanently_delete"), self.permanently_delete_current, "Shift+Del")
         if self._undo is not None:
             add(menu_icon("undo"), self.t("undo"), self.undo_delete, "Ctrl+Z")
+        compact_menu(menu)
         menu.exec(global_pos)
         if self.gallery is not None:
             settle_hover(self.gallery.viewport())  # menü dışına tıklanınca karo üzerine gelinmiş gibi kalmasın
@@ -2223,6 +2345,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         self.bottom_dock.set_seek_visible(show)
         is_long = bool(self.current_match is not None and self.current_match.source == "video")
         self.bottom_dock.set_video_mode(is_long)
+        self._sync_crop_button()
         if not show:
             self._scrubbing = False
             self._pending_seek = None
@@ -2230,6 +2353,20 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         # Storyboard oynatma/decode ile yarışmamalı. İlk hover'da poster veya
         # on-demand kare gösterilir; tam storyboard yalnızca video duraklayınca
         # hazırlanır.
+
+    def _crop_from_button(self) -> None:
+        """Alt çubuktaki Kırp: Canlı Fotoğraf oynuyor ya da duraklatılmışsa önce durdurur (kırpma durağan görüntüde
+        yapılır); yoksa düğme görünür ama tepkisiz kalırdı."""
+        if (self._playing or self.player.is_paused) and self.btn_crop.isVisible():
+            self._stop_playback()
+        self._start_crop()
+
+    def _sync_crop_button(self) -> None:
+        """Kırp düğmesi yalnızca kırpılabilen dosyada (fotoğraf; video, GIF ve .livp değil) görünür."""
+        path = self.current_file()
+        suffix = path.suffix.lower() if path is not None else ""
+        croppable = bool(path is not None and suffix not in VIDEO_EXTS and suffix not in (".gif", ".livp"))
+        self.bottom_dock.set_wanted(self.btn_crop, croppable)
 
     def _video_can_seek(self) -> bool:
         return bool(
@@ -2316,6 +2453,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
     def _show_speed_menu(self) -> None:
         menu = QMenu(self)
         self._fill_speed_menu(menu)
+        compact_menu(menu)
         top_left = self.btn_speed.mapToGlobal(QPoint(0, 0))
         menu.exec(QPoint(top_left.x(), top_left.y() - menu.sizeHint().height() - 4))
         settle_hover(self.btn_speed)
@@ -2997,6 +3135,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         startup_trace.mark("video_started")
         self._opening_play = False
         self._playing = True
+        self._start_video_ambient()
         if self._nav_grace:
             self._nav_grace_timer.start()  # süre, video gerçekten oynamaya başlayınca işler
         self._set_play_loading(False)
@@ -3436,6 +3575,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
 
         sender = self.sender()
         target = sender if isinstance(sender, QWidget) else self.file_chip
+        compact_menu(menu)
         menu.exec(target.mapToGlobal(pos))
         settle_hover(target)
 
@@ -4243,6 +4383,8 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
             add(menu, menu_icon("copy_to"), self.t("copy_to"), self._copy_to_folder)
         if self._can_crop():
             add(menu, menu_icon("crop"), self.t("crop"), self._start_crop)
+        if self._can_set_wallpaper():
+            add(menu, menu_icon("wallpaper"), self.t("set_wallpaper"), self._set_as_wallpaper)
         add(menu, menu_icon("print"), self.t("print"), self._print_image, "Ctrl+P")
         add(menu, menu_icon("open_with"), self.t("open_with"), self._open_with)
         add(menu, menu_icon("folder"), self.t("reveal"), self._reveal_in_explorer, "Ctrl+E")
@@ -4272,6 +4414,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         menu.addSeparator()
 
         add(menu, menu_icon("info"), self.t("info"), self.toggle_details, "Alt+Enter")
+        compact_menu(menu)
         menu.exec(global_pos)
 
     def _copy_image(self) -> None:
@@ -4280,6 +4423,50 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
             return
         QApplication.clipboard().setPixmap(pix)
         self._flash(self.t("copied_image"), msec=1800)
+
+    def _can_set_wallpaper(self) -> bool:
+        """Masaüstü arka planı yalnızca Windows'ta ve gösterilen bir fotoğraf varken (video oynamıyorken) yapılır."""
+        from app.core import wallpaper
+
+        path = self.current_file()
+        return bool(
+            wallpaper.supported()
+            and path is not None
+            and path.suffix.lower() not in VIDEO_EXTS
+            and not self._playing
+            and not self.player.is_paused
+            and not self.canvas.pixmap_item.pixmap().isNull()
+            and self._canvas_shows(path)
+        )
+
+    def _canvas_shows(self, path: Path) -> bool:
+        """Tuvaldeki görüntü gerçekten `path`'in mi? Yavaş bir dosya (RAW, ağ paylaşımı) yüklenirken tuvalde hâlâ
+        önceki fotoğraf durur; o, yeni dosyanın adıyla arka plan yapılmasın."""
+        shown = getattr(self, "_shown_image", None)
+        if not shown or path.suffix.lower() == ".livp":  # .livp: gösterilen, arşivden çıkarılan durağan karedir
+            return True
+        try:
+            return Path(shown[0]).resolve() == Path(path).resolve()
+        except OSError:
+            return str(shown[0]) == str(path)
+
+    def _set_as_wallpaper(self) -> None:
+        """Gösterilen fotoğrafı (ekrandaki döndürmesiyle) masaüstü arka planı yapar. Görüntü uygulamanın veri
+        klasörüne JPEG olarak yazılır: her biçim çalışır, özgün dosya taşınsa da arka plan kalır."""
+        from app.core import wallpaper
+
+        if not self._can_set_wallpaper():
+            return
+        image = self.canvas.pixmap_item.pixmap().toImage()
+        rotation = int(getattr(self.canvas, "_rotation", 0)) % 360
+        if rotation:
+            image = image.transformed(QTransform().rotate(rotation))
+        try:
+            wallpaper.set_wallpaper(image)
+        except Exception as exc:  # noqa: BLE001 — dosya yazılamadı / sistem reddetti: kullanıcıya söyle
+            MessageBox.warning(self, self.t("error"), self.t("wallpaper_fail").format(exc))
+            return
+        self._flash(self.t("wallpaper_set"), msec=2200)
 
     def _copy_file(self) -> None:
         path = self.current_file()
