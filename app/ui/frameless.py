@@ -789,7 +789,10 @@ class FramelessWindow(QMainWindow):
             self._is_snapped = None
             self.showNormal()
             if self._normal_geom and not self._normal_geom.isEmpty():
-                self.setGeometry(self._normal_geom)
+                # Hatırlanan boyut ekranı kaplıyorsa (ör. ekranı kaplayan normal pencere sürüklenip büyütüldü) ona
+                # dönmek "Geri Yükle hiçbir şey yapmıyor" demektir: _restored_rect ortada normal boyutu verir.
+                fit = self._fit_screen()
+                self.setGeometry(self._restored_rect(fit.availableGeometry() if fit is not None else avail))
             else:
                 g = self.geometry()
                 if g.width() >= avail.width() - 30 and g.height() >= avail.height() - 30:

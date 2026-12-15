@@ -156,6 +156,31 @@ class ScreenSizedWindowTest(unittest.TestCase):
         pump()
         self.assertEqual(w.geometry(), QRect(300, 200, 800, 500))
 
+    def test_the_restore_button_never_returns_to_a_screen_sized_remembered_size(self) -> None:
+        """Geri Yükle düğmesi (toggle_maximize) hatırlanan boyuta döner; o boyut ekranı kaplıyorsa (ör. ekranı
+        kaplayan normal pencere sürüklenip büyütüldü) pencere olduğu gibi kalıyor, düğme hiçbir şey yapmıyor gibi
+        görünüyordu. Beklemeden, tıklamanın hemen ardından gerçek bir normal boyut gelir."""
+        w = self.win
+        w._normal_geom = QRect(AVAIL)
+        w.showMaximized()
+        pump()
+        w.toggle_maximize()
+        pump()
+        self.assertFalse(w.isMaximized())
+        self.assertFalse(w.fills_work_area(), "ekranı kaplayan boyuta dönülmez")
+        self.assertFalse(self._glyph_says_restore())
+        nw, nh = int(AVAIL.width() * 0.72), int(AVAIL.height() * 0.72)
+        self.assertEqual(w.geometry().size(), QRect(0, 0, nw, nh).size())
+
+    def test_the_restore_button_returns_to_a_real_remembered_size(self) -> None:
+        w = self.win
+        w._normal_geom = QRect(300, 200, 800, 500)
+        w.showMaximized()
+        pump()
+        w.toggle_maximize()
+        pump()
+        self.assertEqual(w.geometry(), QRect(300, 200, 800, 500))
+
     def test_an_edge_drag_in_progress_is_left_alone(self) -> None:
         w = self.win
         w.setGeometry(AVAIL)

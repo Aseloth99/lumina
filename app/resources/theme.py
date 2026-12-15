@@ -606,6 +606,9 @@ def _base_stylesheet(theme: str, accent: str | None = None) -> str:
         }}
 
         QMenu::separator {{ height: 1px; background: {sep}; margin: 4px 6px; }}
+        /* Uzun ana menü (… düğmesi) ve alt menüleri: sıkı satırlar; %125-150 ölçekte ekranın çoğunu kaplıyordu */
+        QMenu[compact="true"]::item {{ padding: 5px 28px 5px 16px; }}
+        QMenu[compact="true"]::separator {{ margin: 3px 6px; }}
         QToolTip {{
             color: {p['text']};
             background-color: {tip_bg};

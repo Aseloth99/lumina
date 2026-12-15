@@ -217,6 +217,19 @@ _DRAG_EVENT_TYPES = frozenset(
 )
 
 
+def compact_menu(menu: QMenu) -> None:
+    """Uzun menüyü ve alt menülerini sıkı satırlarla çizdirir (theme.py: `QMenu[compact="true"]`).
+
+    Özellik stil sayfası uygulandıktan sonra verildiği için yeniden cilalanır; yoksa satırlar eski boyda kalır.
+    """
+    stack = [menu]
+    while stack:
+        m = stack.pop()
+        m.setProperty("compact", True)
+        m.style().unpolish(m)
+        m.style().polish(m)
+        stack.extend(a.menu() for a in m.actions() if a.menu() is not None)
+
 class MainWindow(MediaActionsMixin, FramelessWindow):
     def __init__(self, initial_path: str | None = None) -> None:
         startup_trace.mark("window_init")
@@ -1078,7 +1091,12 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
             region = QRegion(container.rect())
             stage = getattr(self, "stage", None)
             if stage is not None and stage.isVisible() and stage.window() is container.window():
-                region -= QRegion(QRect(stage.mapTo(container, QPoint(0, 0)), stage.size()))
+                solid = stage.glass_solid()
+                if solid and getattr(self, "_stage_was_solid", False):
+                    # Sahne düz zeminini kendisi boyuyor ve boyamaya devam ediyor: altındaki ortam görünmez
+                    region -= QRegion(QRect(stage.mapTo(container, QPoint(0, 0)), stage.size()))
+                # Değilse (ortam yeni geldi / gitti, cam kapandı) sahne bölgesi de boyanır: eski zemin kalmasın
+                self._stage_was_solid = solid
             container.update(region)
         widgets = [
             getattr(self, name, None)
@@ -3159,8 +3177,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         act_new.triggered.connect(self.open_new_window)
         menu.addAction(act_new)
         self._add_recent_submenu(menu)
-        menu.addSeparator()
-
+        # Sıralama dosya grubunun parçası: ayrı bir ayırıcı menüyü uzatıyordu
         self._add_sort_submenu(menu)
         menu.addSeparator()
 
@@ -3246,8 +3263,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
             act_defaults = QAction(menu_icon("apps"), self.t("default_apps"), self)
             act_defaults.triggered.connect(self._open_default_apps)
             menu.addAction(act_defaults)
-
-            menu.addSeparator()
+            # Varsayılan uygulamalar ve 'Birlikte Aç' aynı konu (Windows ile bütünleşme): tek grup
             if is_installed():
                 act_shell = QAction(menu_icon("shell"), self.t("shell_off"), self)
                 act_shell.triggered.connect(self._remove_shell)
@@ -3278,6 +3294,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         act_quit.triggered.connect(self.quit_application)
         menu.addAction(act_quit)
 
+        compact_menu(menu)
         menu.exec(self.btn_settings.mapToGlobal(QPoint(0, self.btn_settings.height() + 6)))
         settle_hover(self.btn_settings)  # dışarı tıklanıp kapanınca düğme üzerine gelinmiş gibi kalmasın
 

@@ -286,6 +286,33 @@ class Stage(FileDropMixin, QWidget):
 
 
 
+    def glass_solid(self) -> bool:
+        """Cam açık ve ortam katmanı varken sahne düz zeminini kendisi boyar mı?"""
+        from app.ui.glass import backdrop_for
+
+        backdrop = backdrop_for(self)
+        if backdrop is None or not backdrop.enabled or not backdrop.has_ambient():
+            return False
+        win = self.window()
+        return not (win is not None and win.isFullScreen())
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        # Sahne normalde saydamdır (stil sayfası zemini düz QWidget'ta boyanmaz): altındaki pencere zemini görünür.
+        # Cam açıkken o zemin fotoğrafın bulanık "ortam" katmanıdır; sahne onu yeniden boyamadığı için (katman
+        # yenilenince sahne bölgesi boyanmaz: _repaint_glass) ÖNCEKİ fotoğrafın bulanığı sahnede kalıyordu: aynı
+        # fotoğraf soldan/sağdan gelince farklı zeminle görünüyordu. Sahne burada düz, nötr zeminini kendisi boyar
+        # (cam katmanı da sahneyi böyle varsayar: glass.compute_layers); fotoğrafın çevresi renk katmaz.
+        if not self.glass_solid():
+            return
+        from app.ui.glass import backdrop_for
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(backdrop_for(self).palette()["stage"]))
+        painter.drawRoundedRect(QRectF(self.rect()), 12.0, 12.0)
+        painter.end()
+
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         self._apply_rounded_mask()
