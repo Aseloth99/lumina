@@ -265,6 +265,24 @@ def crop_icon(color: QColor | None = None) -> QIcon:
     return _hidpi_icon(draw)
 
 
+def edit_icon(color: QColor | None = None) -> QIcon:
+    """Araç çubuğu: düzenle (üç ayar kaydırıcısı). Kırp simgesiyle aynı çizgi kalınlığı ve optik boyut."""
+    color = color or QColor("#e0e0e0")
+
+    def draw(p: QPainter) -> None:
+        p.setPen(_pen(color, 2.2))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        for y, knob in ((9.0, 20.5), (16.0, 11.5), (23.0, 17.5)):
+            r = 2.9
+            if knob - r - 1.6 > 5.5:
+                p.drawLine(QPointF(5.5, y), QPointF(knob - r - 1.6, y))
+            if knob + r + 1.6 < 26.5:
+                p.drawLine(QPointF(knob + r + 1.6, y), QPointF(26.5, y))
+            p.drawEllipse(QPointF(knob, y), r, r)
+
+    return _hidpi_icon(draw)
+
+
 def fullscreen_icon(color: QColor | None = None) -> QIcon:
     color = color or QColor("#e0e0e0")
     pix, p = _pixmap()
@@ -1017,6 +1035,32 @@ def _draw_crop(p: QPainter) -> None:
     p.drawLine(QPointF(22, 10), QPointF(22, 27.5))
 
 
+def _draw_edit(p: QPainter) -> None:
+    """Düzenle: üç ayar kaydırıcısı (açık mor çizgi, dolu mor tutamaç)."""
+    for y, knob in ((9.0, 20.5), (16.0, 11.5), (23.0, 17.5)):
+        p.setPen(_pen(_c("purple"), 2.4))
+        p.drawLine(QPointF(5.0, y), QPointF(27.0, y))
+        p.setPen(_pen(_c("purple"), 2.0))
+        p.setBrush(QBrush(QColor("#ffffff")))
+        p.drawEllipse(QPointF(knob, y), 3.2, 3.2)
+
+
+def _draw_export(p: QPainter) -> None:
+    """Dışa aktar: tepsiden yukarı çıkan ok."""
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(_pen(_c("teal"), 2.4))
+    tray = QPainterPath()
+    tray.moveTo(6.0, 18.5)
+    tray.lineTo(6.0, 25.5)
+    tray.lineTo(26.0, 25.5)
+    tray.lineTo(26.0, 18.5)
+    p.drawPath(tray)
+    p.setPen(_pen(_c("orange"), 2.4))
+    p.drawLine(QPointF(16.0, 20.0), QPointF(16.0, 6.0))
+    p.drawLine(QPointF(16.0, 6.0), QPointF(11.0, 11.0))
+    p.drawLine(QPointF(16.0, 6.0), QPointF(21.0, 11.0))
+
+
 def _draw_open_with(p: QPainter) -> None:
     p.setPen(_pen(_c("purple"), 1.8))
     p.setBrush(QBrush(_c("purple_soft")))
@@ -1126,6 +1170,8 @@ _MENU_DRAWERS = {
     "move_to": lambda p: _draw_folder_badge(p, plus=False),
     "copy_to": lambda p: _draw_folder_badge(p, plus=True),
     "crop": _draw_crop,
+    "edit": _draw_edit,
+    "export": _draw_export,
     "wallpaper": _draw_wallpaper,
     "open_with": _draw_open_with,
     "view": _draw_view,

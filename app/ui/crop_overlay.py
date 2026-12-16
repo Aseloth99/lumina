@@ -129,6 +129,11 @@ class CropOverlay(QWidget):
     def frac(self) -> tuple[float, float, float, float]:
         return self._frac
 
+    def set_frac(self, rect: tuple[float, float, float, float]) -> None:
+        """Çerçeveyi verilen oranlara getirir (düzenleme oturumu: var olan kırpmadan başlar)."""
+        self._frac = clamp_rect(tuple(float(v) for v in rect))
+        self.update()
+
     def _rect_px(self) -> QRectF:
         ir = self.image_rect()
         l, t, r, b = self._frac
@@ -303,10 +308,14 @@ class CropOverlay(QWidget):
     def wheelEvent(self, event) -> None:  # noqa: N802
         event.accept()  # kırparken yakınlaştırma yok
 
+    def apply(self) -> None:
+        """Çerçeveyi onayla (Enter / Uygula). Odak başka yerdeyken ana pencere de çağırır."""
+        self.finished.emit(self._frac)
+
     def keyPressEvent(self, event) -> None:  # noqa: N802
         if event.key() == Qt.Key.Key_Escape:
             self.finished.emit(None)
         elif event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            self.finished.emit(self._frac)
+            self.apply()
         else:
             event.accept()  # diğer tuşlar (Delete, ok tuşları…) sessizce yutulur

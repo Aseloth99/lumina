@@ -84,7 +84,7 @@ class ParseTests(TempDirCase):
         code, lines = run_cli("help")
         self.assertEqual(code, 0)
         names = [c["name"] for c in lines[-1]["commands"]]
-        self.assertEqual(names[:3], ["info", "formats", "open"])
+        self.assertEqual(names[:4], ["info", "formats", "open", "export"])
         self.assertIn("help", names)
         self.assertEqual(run_cli("version")[1][-1]["version"], __version__)
         self.assertEqual(run_cli("version")[1][-1]["app"], "Lumina")
@@ -359,6 +359,157 @@ class FormatsTests(unittest.TestCase):
         self.assertIn(".cr3", result["image"])
 
 
+# --------------------------------------------------------------------------------------------- export
+class ExportTests(TempDirCase):
+    """`export`: özgün dosyaya hiç dokunmadan başka biçim / boyutta kopya (Dışa Aktar penceresiyle aynı çekirdek)."""
+
+    def photo(self, size=(640, 480)) -> Path:
+        return make_jpeg(self.tmp / "a.jpg", size=size)
+
+    def test_default_is_a_jpeg_copy_beside_the_original_that_never_replaces_anything(self) -> None:
+        from PIL import Image
+
+        src = self.photo()
+        before = src.read_bytes()
+        code, lines = run_cli("export", str(src))
+        result = lines[-1]
+        self.assertEqual(code, 0, lines)
+        out = Path(result["path"])
+        self.assertEqual((out.parent, out.suffix, out.exists()), (self.tmp, ".jpg", True))
+        self.assertNotEqual(out, src)
+        self.assertEqual(src.read_bytes(), before, "the original is untouched")
+        self.assertEqual((result["format"], result["width"], result["height"], result["quality"]),
+                         ("jpeg", 640, 480, 85))
+        self.assertEqual(result["size_bytes"], out.stat().st_size)
+        self.assertEqual((result["location_removed"], result["auto_enhanced"]), (False, None))
+        with Image.open(out) as im:
+            self.assertEqual(im.size, (640, 480))
+            self.assertTrue(im.getexif().get_ifd(0x8825), "the location is kept unless asked otherwise")
+        code, lines = run_cli("export", str(src))  # ikinci kez: yeni ad, ilk kopya da yerinde
+        self.assertEqual(code, 0)
+        self.assertNotIn(Path(lines[-1]["path"]), (src, out))
+
+    def test_format_follows_the_file_name_and_size_options_shrink_but_never_enlarge(self) -> None:
+        from PIL import Image
+
+        src = self.photo()
+        for name, extra, fmt, size in (("b.webp", ["--long-edge", "320"], "webp", (320, 240)),
+                                       ("c.png", ["--percent", "25"], "png", (160, 120)),
+                                       ("d.avif", ["--long-edge", "5000"], "avif", (640, 480)),
+                                       ("e.JPEG", [], "jpeg", (640, 480))):
+            with self.subTest(name=name):
+                out = self.tmp / name
+                code, lines = run_cli("export", str(src), "--out", str(out), *extra)
+                result = lines[-1]
+                self.assertEqual(code, 0, lines)
+                self.assertEqual((result["format"], result["width"], result["height"]), (fmt, *size))
+                self.assertEqual(result["quality"] is None, fmt == "png")
+                with Image.open(out) as im:
+                    self.assertEqual((im.format.lower().replace("jpg", "jpeg"), im.size), (fmt, size))
+
+    def test_a_folder_destination_gets_a_free_name_and_format_option_applies(self) -> None:
+        src = self.photo()
+        folder = self.tmp / "out"
+        folder.mkdir()
+        code, lines = run_cli("export", str(src), "--out", str(folder), "--format", "png")
+        self.assertEqual(code, 0, lines)
+        out = Path(lines[-1]["path"])
+        self.assertEqual((out.parent, out.suffix), (folder, ".png"))
+
+    def test_strip_location_removes_gps_and_keeps_the_camera(self) -> None:
+        from PIL import Image
+
+        src = self.photo()
+        out = self.tmp / "clean.jpg"
+        code, lines = run_cli("export", str(src), "--out", str(out), "--strip-location")
+        self.assertEqual(code, 0, lines)
+        self.assertTrue(lines[-1]["location_removed"])
+        with Image.open(out) as im:
+            data = im.getexif()
+            self.assertFalse(dict(data.get_ifd(0x8825)))
+            self.assertEqual(data[271], "Canon")
+        self.assertNotIn(b"GPS", out.read_bytes())
+
+    def test_size_limit_fits_or_fails_without_writing(self) -> None:
+        import numpy as np
+        from PIL import Image
+
+        src = self.tmp / "noise.jpg"
+        Image.fromarray((np.random.default_rng(7).random((600, 800, 3)) * 255).astype("uint8")).save(src, quality=95)
+        out = self.tmp / "small.jpg"
+        code, lines = run_cli("export", str(src), "--out", str(out), "--max-mb", "0.05")
+        self.assertEqual(code, 0, lines)
+        self.assertLessEqual(out.stat().st_size, int(0.05 * 1024 * 1024))
+        self.assertLess(lines[-1]["quality"], 85)
+        impossible = self.tmp / "none.jpg"
+        code, lines = run_cli("export", str(src), "--out", str(impossible), "--max-mb", "0.0001")
+        self.assertNotEqual(code, 0)
+        self.assertEqual(lines[-1]["error"]["code"], "size_limit")
+        self.assertFalse(impossible.exists(), "nothing is written when the limit cannot be met")
+        self.assertEqual(sorted(p.name for p in self.tmp.iterdir()), ["noise.jpg", "small.jpg"], "no leftovers")
+
+    def test_auto_enhance_brightens_a_dark_photo_and_reports_what_it_chose(self) -> None:
+        import numpy as np
+        from PIL import Image
+
+        rng = np.random.default_rng(3)
+        base = np.clip(rng.normal(120, 45, (300, 400, 3)), 0, 255)
+        src = self.tmp / "dark.png"
+        Image.fromarray((base * 0.3).astype("uint8")).save(src)
+        plain, auto = self.tmp / "plain.png", self.tmp / "auto.png"
+        self.assertEqual(run_cli("export", str(src), "--out", str(plain))[0], 0)
+        code, lines = run_cli("export", str(src), "--out", str(auto), "--auto-enhance")
+        self.assertEqual(code, 0, lines)
+        chosen = lines[-1]["auto_enhanced"]
+        self.assertTrue(chosen and set(chosen) <= {"exposure", "contrast", "highlights", "shadows"}, chosen)
+        with Image.open(plain) as a, Image.open(auto) as b:
+            self.assertGreater(np.asarray(b).mean(), np.asarray(a).mean() + 10)
+
+    def test_the_original_and_existing_files_are_never_replaced_by_accident(self) -> None:
+        src = self.photo()
+        before = src.read_bytes()
+        for target in (str(src), str(src).upper(), str(self.tmp / "." / "a.jpg")):
+            for flags in ([], ["--overwrite"]):
+                with self.subTest(target=target, flags=flags):
+                    code, lines = run_cli("export", str(src), "--out", target, *flags)
+                    self.assertNotEqual(code, 0)
+                    # Hep aynı yanıt: "zaten var, --overwrite kullan" denirse o da reddedilirdi (yanıltıcı ipucu).
+                    self.assertEqual((code, lines[-1]["error"]["code"]), (2, "invalid_value"))
+                    self.assertIn("original", lines[-1]["error"]["message"])
+                    self.assertEqual(src.read_bytes(), before)
+        other = self.tmp / "other.png"
+        other.write_bytes(b"keep me")
+        code, lines = run_cli("export", str(src), "--out", str(other))
+        self.assertEqual(lines[-1]["error"]["code"], "destination_exists")
+        self.assertEqual(other.read_bytes(), b"keep me")
+        code, lines = run_cli("export", str(src), "--out", str(other), "--overwrite")
+        self.assertEqual(code, 0, lines)
+        self.assertNotEqual(other.read_bytes(), b"keep me")
+
+    def test_usage_errors(self) -> None:
+        src = self.photo()
+        video = make_video(self.tmp / "v.mp4", frames=3)
+        cases = (
+            (["export", str(self.tmp / "missing.jpg")], "path_not_found"),
+            (["export", str(video)], "unsupported_type"),
+            (["export", str(src), "--long-edge", "100", "--percent", "50"], "invalid_value"),
+            (["export", str(src), "--quality", "0"], "invalid_value"),
+            (["export", str(src), "--percent", "101"], "invalid_value"),
+            (["export", str(src), "--max-mb", "nan"], "invalid_value"),
+            (["export", str(src), "--max-mb", "-1"], "invalid_value"),
+            (["export", str(src), "--format", "gif"], "invalid_value"),
+            (["export", str(src), "--out", str(self.tmp / "x.gif")], "invalid_value"),
+            (["export", str(src), "--out", str(self.tmp / "x.png"), "--format", "jpeg"], "invalid_value"),
+            (["export", str(src), "--out", str(self.tmp / "nowhere" / "x.png")], "path_not_found"),
+        )
+        for argv, expected in cases:
+            with self.subTest(argv=argv[1:]):
+                code, lines = run_cli(*argv)
+                self.assertNotEqual(code, 0)
+                self.assertEqual(lines[-1]["error"]["code"], expected, lines[-1])
+        self.assertEqual(sorted(p.name for p in self.tmp.iterdir()), ["a.jpg", "v.mp4"], "errors write nothing")
+
+
 # --------------------------------------------------------------------------------------------- open
 class OpenTests(TempDirCase):
     def test_the_new_window_command_is_the_open_with_command(self) -> None:
@@ -541,6 +692,7 @@ ALLOWED_APP_MODULES = {
     "app.core.protocols", "app.core.motion_parser", "app.core.uuid_parser", "app.core.exif", "app.core.image_loader",
     "app.core.qt_safe", "app.core.startup_trace", "app.core.svg_loader", "app.core.svg_region", "app.core.video_io",
     "app.core.applog", "app.core.crashlog",  # yalnızca beklenmeyen hatanın günlüğü
+    "app.core.export", "app.core.image_edit", "app.core.adjust",  # export komutu (Qt içermez)
 }
 
 _PROBE = r"""

@@ -132,6 +132,7 @@ from app.ui.icons import (
     arrow_icon,
     chevron_horizontal_icon,
     crop_icon,
+    edit_icon,
     language_flag_icon,
     folder_icon,
     frame_step_icon,
@@ -168,6 +169,7 @@ from app.ui.chrome_widgets import (
     polish as _polish,
 )
 from app.ui.media_actions import MediaActionsMixin
+from app.ui.edit_session import EditSessionMixin
 from app.ui.fade import WindowFader
 from app.ui.glass import GlassBackdrop, GlassFrame, ShadowPainter
 from app.ui.osd import DropHighlight, Osd
@@ -219,7 +221,7 @@ _DRAG_EVENT_TYPES = frozenset(
 )
 
 
-class MainWindow(MediaActionsMixin, FramelessWindow):
+class MainWindow(EditSessionMixin, MediaActionsMixin, FramelessWindow):
     def __init__(self, initial_path: str | None = None) -> None:
         startup_trace.mark("window_init")
         super().__init__()
@@ -436,7 +438,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
             return
         viewer = getattr(self, "viewer", None)
         key = (
-            viewer.width() if viewer is not None else 0, self.container.width(), self.details.isVisible(),
+            viewer.width() if viewer is not None else 0, self.container.width(), self._side_panel_open(),
             self._gallery_on, self.bottom_dock.natural_width(),
         )
         if key != getattr(self, "_window_dock_key", None):
@@ -453,9 +455,9 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         viewer = getattr(self, "viewer", None)
         column = viewer.width() if viewer is not None else self.width() - 32
         natural = self.bottom_dock.natural_width()
-        self._window_dock_key = (column, self.container.width(), self.details.isVisible(), self._gallery_on, natural)
+        self._window_dock_key = (column, self.container.width(), self._side_panel_open(), self._gallery_on, natural)
         # Düğmeler panelin yanındaki fotoğraf sütununa sığmıyorsa çubuk pencere boyunca, gövdenin altına iner.
-        wide = (not self._gallery_on) and self.details.isVisible() and natural > column - 24
+        wide = (not self._gallery_on) and self._side_panel_open() and natural > column - 24
         if wide:
             self._place_dock_below_body()
         else:
@@ -515,6 +517,9 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
 
     def changeEvent(self, event) -> None:  # noqa: N802
         super().changeEvent(event)
+        if event.type() == QEvent.Type.ActivationChange and self._edit_before and not self.isActiveWindow():
+            # O basılıyken pencere değişti (Alt+Tab): tuş bırakma olayı buraya gelmez, "Önce" takılı kalmasın.
+            self._edit_set_before(False)
         if not hasattr(self, "container"):
             return
         if event.type() == QEvent.Type.WindowStateChange:
@@ -709,6 +714,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
             self.player.widget,
             self.filmstrip,
             self.details,
+            self.edit_panel,
             self.bottom_dock,
         ]
         return [w for w in widgets if w is not None]
@@ -737,6 +743,8 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
 
         self.details = DetailsPanel()
         self.details.closed.connect(self.hide_details)
+        # Düzenleme paneli (1.2): Ayrıntılar ile aynı yuvada; ikisi aynı anda açık olmaz.
+        self.edit_panel = self._build_edit_panel()
 
         self.viewer = QWidget()
         self.viewer_col = viewer_col = QVBoxLayout(self.viewer)
@@ -773,6 +781,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         body.setSpacing(8)
         body.addLayout(self.viewer_host, stretch=1)
         body.addWidget(self.details)
+        body.addWidget(self.edit_panel)
         root.addLayout(body, stretch=1)
 
         self.nav_bar = GlassFrame(self.container)
@@ -956,7 +965,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         self.player.widget.setMouseTracking(True)
         self.canvas.setMouseTracking(True)
 
-        drop = self.load_path
+        drop = self._queue_dropped  # bırakma geri çağrısının dışında yüklenir (kipli soru kaynağı dondurmasın)
         self.stage.set_drop_handler(drop)
         self.canvas.set_drop_handler(drop)
         self.empty.set_drop_handler(drop)
@@ -1023,7 +1032,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         self.btn_audio.installEventFilter(self)
         dock.addWidget(self.btn_audio)
 
-        self.btn_rot_right = self._icon_button(lambda: self._rotate_current(-90))
+        self.btn_rot_right = self._icon_button(lambda: self._rotate_current(90))
         dock.addWidget(self.btn_rot_right)
         self.btn_zoom_out = self._icon_button(lambda: self._zoom_by(1 / 1.2))
         dock.addWidget(self.btn_zoom_out)
@@ -1062,6 +1071,9 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         # Kırp: sağ tık menüsünde gizliydi; fotoğrafta alt çubukta da durur (video/GIF'te gizli)
         self.btn_crop = self._icon_button(self._crop_from_button)
         dock.addWidget(self.btn_crop)
+        # Düzenle (1.2): ışık/renk/geometri paneli; Kırp ile aynı dosyalarda görünür
+        self.btn_edit = self._icon_button(self.toggle_edit)
+        dock.addWidget(self.btn_edit)
         dock.addWidget(self._dock_divider())
 
         self.btn_info = self._icon_button(self.toggle_details)
@@ -1099,7 +1111,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         # (şerit düğmesi, hız, döndür, yakınlaştır/uzaklaştır, kare adımı, çöp kutusu, en son ayrıntılar; şerit
         # düğmesi dışında hepsinin kısayolu var).
         self.bottom_dock.set_optional_groups([
-            [self.btn_strip], [self.btn_speed], [self.btn_crop], [self.btn_rot_right],
+            [self.btn_strip], [self.btn_speed], [self.btn_crop], [self.btn_edit], [self.btn_rot_right],
             [self.btn_zoom_out, self.btn_zoom_in],
             [self.btn_frame_back, self.btn_frame_fwd], [self.btn_trash], [self.btn_info],
         ])
@@ -1168,14 +1180,16 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         )
         backdrop.changed.connect(self._repaint_glass)
         self._glass_bg = ShadowPainter(
-            self.container, lambda: [self.brand_bar, self.nav_bar, self.file_chip, self.details], self._glass_radius,
+            self.container,
+            lambda: [self.brand_bar, self.nav_bar, self.file_chip, self.details, self.edit_panel],
+            self._glass_radius,
             ambient=True,
         )
         self._glass_dock_shadow = ShadowPainter(self.dock_wrap, lambda: [self.bottom_dock], lambda _w: 18.0)
 
     @staticmethod
     def _glass_radius(widget) -> float:
-        return 14.0 if widget.objectName() == "detailsPanel" else 18.0
+        return 14.0 if widget.objectName() in ("detailsPanel", "editPanel") else 18.0
 
     def _repaint_glass(self) -> None:
         """Katman yenilendi: cam yüzeyler, pencere zemini ve sahne yeniden boyanır. Sahne saydamdır, boşluklarında
@@ -1186,7 +1200,9 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
             container.update()
         widgets = [
             getattr(self, name, None)
-            for name in ("brand_bar", "nav_bar", "file_chip", "details", "dock_wrap", "bottom_dock", "busy_chip")
+            for name in (
+                "brand_bar", "nav_bar", "file_chip", "details", "edit_panel", "dock_wrap", "bottom_dock", "busy_chip",
+            )
         ]
         for owner in (getattr(self, "_osd", None), getattr(self, "_toast", None)):
             widgets.append(getattr(owner, "host", None))
@@ -1336,6 +1352,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         self._bind_toggle_icon(self.btn_info, info_icon)
         self.btn_trash.setIcon(trash_icon(ink))
         self.btn_crop.setIcon(crop_icon(ink))
+        self._bind_toggle_icon(self.btn_edit, edit_icon)
         if hasattr(self, "btn_folder"):
             self.btn_folder.setIcon(folder_icon(ink))
         self._refresh_audio_control()
@@ -1347,6 +1364,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         self._refresh_max_icon()
         self._apply_update_button()
         self.details.set_close_icon(ink)
+        self.edit_panel.set_close_icon(ink)
         self._refresh_live_icon()
         self._refresh_transport_controls()
 
@@ -1385,6 +1403,9 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         _polish(self.btn_motion)
 
     def _rotate_current(self, degrees: int = 90) -> None:
+        if self._edit_on:
+            self._edit_rotate(degrees)  # düzenleme oturumunda döndürme oturuma yazılır (dosya/görünüm değil)
+            return
         if self._playing or (
             hasattr(self, "player")
             and self.player.widget.isVisible()
@@ -1662,10 +1683,12 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         if self.gallery is not None:
             self.gallery.set_palette(pal)
         self.details.apply_chrome(resolved == "dark")
+        self.edit_panel.apply_chrome(resolved == "dark")
         self._hover_veil_color = None  # tema/cam değişti: üzerine gelme dolgusu yeniden okunur
         self.glass_backdrop.configure(self._glass_on, resolved, self.accent)
         self._sync_letterbox_fill()
         self.details.set_glass_look(self._glass_on)
+        self.edit_panel.set_glass_look(self._glass_on)
         self.bottom_dock.set_glass_look(self._glass_on)
         self._repaint_glass()
         if hasattr(self, "empty"):
@@ -1708,6 +1731,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         self.btn_info.setToolTip(f"{self.t('info')} (I / Alt+Enter)")
         self.btn_trash.setToolTip(f"{self.t('delete')} (Del / Shift+Del)")
         self.btn_crop.setToolTip(self.t("crop").rstrip("…. "))
+        self._retranslate_edit_panel()
         self._refresh_transport_controls()
         if hasattr(self, "btn_folder"):
             self.btn_folder.setToolTip(f"{self.t('open_dir')} (Ctrl+E) · {self.t('open_folder')} (Ctrl+Shift+O)")
@@ -1908,6 +1932,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
             self.details.show_path(None)
             self._refresh_live_overlays()
         self.details.setVisible(self._details_on and loaded and not self._gallery_on)
+        self.edit_panel.setVisible(self._edit_on and loaded and not self._gallery_on)
         if self.isFullScreen():
             self._layout_overlay_dock()
             if self._gallery_on:
@@ -2018,6 +2043,10 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         bind(QKeySequence("Ctrl+I"), self.toggle_details)
         bind(QKeySequence("Alt+Return"), self.toggle_details)
         bind(QKeySequence("Alt+Enter"), self.toggle_details)
+        # Düzenle (1.2): E paneli açar/kapatır; Ctrl+Shift+X dışa aktarır. Ctrl+Shift+E ve Ctrl+Shift+S bağlanmaz:
+        # 1.1.0'da keyPressEvent'e düşüp Gezgin'de göster / Farklı Kaydet yapıyorlardı, öyle kalırlar.
+        bind(QKeySequence("E"), self.toggle_edit)
+        bind(QKeySequence("Ctrl+Shift+X"), self.export_current)
 
         # Dosya İşlemleri
         bind(Qt.Key.Key_F2, self.rename_current, gallery=True)
@@ -2057,7 +2086,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
             self.gallery.current_changed.connect(self._on_gallery_current)
             self.gallery.context_requested.connect(self._show_gallery_menu)
             self.gallery.cell_changed.connect(lambda size: self.settings.setValue("gallery_thumb", int(size)))
-            self.gallery.file_dropped.connect(self.load_path)
+            self.gallery.file_dropped.connect(self._queue_dropped)
             self.gallery.set_palette(theme_mod.palette(self._resolved_theme(), self.accent))
             self.gallery.set_live_text(self.t("live_badge"))
             self.gallery.set_top_inset(52 if self.isFullScreen() else 0)
@@ -2073,6 +2102,8 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
     def open_gallery(self) -> None:
         """Geçerli klasörü küçük resim ızgarasında göster; geçerli dosya seçili ve görünür olur."""
         if self._gallery_on or self.current_file() is None:
+            return
+        if not self._edit_guard(self.open_gallery):
             return
         gallery = self._ensure_gallery()
         self._stop_slideshow()
@@ -2215,6 +2246,8 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         target = Path(target_path)
         if not target.exists():
             return
+        if not self._edit_guard(lambda p=target_path: self.load_path(p)):
+            return  # kaydedilmemiş düzenleme: kullanıcı vazgeçti ya da önce kopya kaydediliyor
         self._remember_recent(target)
         if target.is_file() and target.suffix.lower() in VIDEO_EXTS:
             still = still_for_video(target)
@@ -2300,6 +2333,8 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         was_ready = self._folder_ready
         self.image_files = [Path(path) for path in paths]
         self._folder_ready = True
+        # Düzenleme oturumundaki dosya dışarıdan silindiyse oturum sormadan kapanmaz: dosya listede yerinde kalır.
+        self._edit_keep_missing_source(self.image_files, old_idx)
         if not self.image_files:
             self.current_idx = -1
             self._sync_chrome()
@@ -2367,6 +2402,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         suffix = path.suffix.lower() if path is not None else ""
         croppable = bool(path is not None and suffix not in VIDEO_EXTS and suffix not in (".gif", ".livp"))
         self.bottom_dock.set_wanted(self.btn_crop, croppable)
+        self._sync_edit_button()
 
     def _video_can_seek(self) -> bool:
         return bool(
@@ -2633,6 +2669,8 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
 
     def _on_strip_activated(self, index: int) -> None:
         if 0 <= index < len(self.image_files) and index != self.current_idx:
+            if not self._edit_guard(lambda i=index: self._on_strip_activated(i)):
+                return
             self.current_idx = index
             self._show_browsed()
 
@@ -2712,6 +2750,8 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
             self._start_folder_scan(curr.parent, curr.name)
 
     def prev_image(self) -> None:
+        if not self._edit_guard(self.prev_image):
+            return
         if self._dir_watch_timer.isActive():
             self._dir_watch_timer.stop()
             self._rescan_active_folder()
@@ -2720,6 +2760,8 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
             self._show_browsed()
 
     def next_image(self) -> None:
+        if not self._edit_guard(self.next_image):
+            return
         if self._dir_watch_timer.isActive():
             self._dir_watch_timer.stop()
             self._rescan_active_folder()
@@ -2728,11 +2770,15 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
             self._show_browsed()
 
     def first_image(self) -> None:
+        if not self._edit_guard(self.first_image):
+            return
         if self.image_files and self.current_idx != 0:
             self.current_idx = 0
             self._show_browsed()
 
     def last_image(self) -> None:
+        if not self._edit_guard(self.last_image):
+            return
         if self.image_files and self.current_idx != len(self.image_files) - 1:
             self.current_idx = len(self.image_files) - 1
             self._show_browsed()
@@ -2745,6 +2791,8 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
 
     def _start_slideshow(self) -> None:
         if not self.image_files:
+            return
+        if not self._edit_guard(self._start_slideshow):
             return
         if not self.isFullScreen():
             self._enter_fullscreen()
@@ -2836,6 +2884,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         browsed, self._browsing = self._browsing, False
         self._end_nav_grace()
         self._nav_grace_wanted = browsed
+        self._edit_abort()  # açık düzenleme oturumu varsa biter (sorular giriş noktalarında soruldu: _edit_guard)
         self._cancel_crop()
         self._autoplay_armed = True
         self._stop_playback(release=True)
@@ -3002,6 +3051,9 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         display = getattr(self, "_display_path", None)
         if display is None or not same_path_text(path, display):
             return
+        if self._edit_on and self._edit_take_upgrade(path, QImage(qimage)):
+            self._remember_shown_image(path, qimage)  # düzenleme sürüyor: önizleme korunur, taban yenilendi
+            return
         self.canvas.replace_image(QImage(qimage))
         self._remember_shown_image(path, qimage)
         self.stage.layout_chrome()
@@ -3074,8 +3126,8 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         self._refresh_live_overlays()
 
     def toggle_live_playback(self) -> None:
-        if self.current_match is None:
-            return
+        if self.current_match is None or self._edit_on:
+            return  # düzenleme oturumunda oynatma yok (tuvalde önizleme var)
         if not self._autoplaying:
             self._end_nav_grace()  # kullanıcı oynattı/duraklattı (Boşluk, tıklama, düğme)
         if self._playing:
@@ -3133,6 +3185,11 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
 
     def _on_playback_started(self) -> None:
         startup_trace.mark("video_started")
+        if self._edit_on:
+            # Düzenleme oturumunda video görünür olmaz (durdurmadan önce yola çıkmış geç "başladı" sinyali dahil):
+            # tuvalde önizleme durur.
+            self._stop_playback(release=False)
+            return
         self._opening_play = False
         self._playing = True
         self._start_video_ambient()
@@ -3168,6 +3225,11 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         # "iptal" sayar. Eskiden video açılırken (mpv henüz başlamadan) poster gelince _on_image_loaded
         # buraya düşüyor ve otomatik oynatmayı durduruyordu (ölçüm: 4 açılışın 3'ünde video oynamadı).
         if self.current_match is None or self._playing or self._opening_play or self.player.is_paused:
+            return
+        if self._edit_on:
+            # Düzenleme oturumunda oynatma başlamaz (toggle_live_playback döner): hak harcanmaz, gezinme toleransı
+            # açılmaz; oturum bitince yeniden denenir (`_edit_end`).
+            self._edit_autoplay_held = True
             return
         self._autoplay_armed = False  # dosya başına bir kez (ayar adı da "autoplay_once")
         self._open_nav_grace()
@@ -3312,6 +3374,15 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
             act_reveal = QAction(menu_icon("folder"), self.t("reveal"), self)
             act_reveal.triggered.connect(self._reveal_in_explorer)
             menu.addAction(act_reveal)
+        if self._can_export() and not self._gallery_on:
+            act_export = QAction(menu_icon("export"), self.t("export"), self)
+            act_export.setShortcut(QKeySequence("Ctrl+Shift+X"))
+            act_export.triggered.connect(self.export_current)
+            if self._export_blocked_by_edit():
+                act_export.setEnabled(False)
+                act_export.setToolTip(self.t("export_edit_first"))
+                menu.setToolTipsVisible(True)
+            menu.addAction(act_export)
         act_new = QAction(menu_icon("new_window"), self.t("new_window"), self)
         act_new.triggered.connect(self.open_new_window)
         menu.addAction(act_new)
@@ -3744,6 +3815,8 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         # Medya yüklü değilse kısayol ve menü çağrısı panel durumunu değiştirmesin
         if not loaded:
             return
+        if not self._details_on and not self._edit_guard(self.toggle_details):
+            return  # düzenleme paneli aynı yuvada: önce o kapanır (değişiklik varsa sorar)
         self._details_on = not self._details_on
         self.details.setVisible(self._details_on and loaded)
         if hasattr(self, "btn_info"):
@@ -4048,7 +4121,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         # Fotoğraf sütununda (ayrıntı paneli açıkken onun solunda) ortalanır; sütuna sığmayan çok dar ekranda
         # pencereye taşar ama sütunun soluna yaslanır (panelin olabildiğince azını örter).
         col_x, col_w = self._chrome_column()
-        panel_open = hasattr(self, "details") and self.details.isVisible()
+        panel_open = self._side_panel_open()
         # Düğmeler panelin yanındaki sütuna sığmıyorsa (dar ekran / büyük ölçek) bar ekranın altında ortalanır ve
         # panel onun üstünde biter (bar paneli örtmez). Bar hiçbir durumda düğme kırpmaz (BottomDock.fit_items).
         natural = self.bottom_dock.natural_width()
@@ -4083,13 +4156,16 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         if cap == getattr(self, "_details_cap", None):
             return
         self._details_cap = cap
-        if cap is None:
-            details.setMinimumHeight(0)
-            details.setMaximumHeight(16777215)
-            layout.setAlignment(details, Qt.AlignmentFlag(0))
-        else:
-            details.setFixedHeight(cap)
-            layout.setAlignment(details, Qt.AlignmentFlag.AlignTop)
+        for panel in (details, getattr(self, "edit_panel", None)):  # iki panel de aynı yuvada: aynı sınır
+            if panel is None:
+                continue
+            if cap is None:
+                panel.setMinimumHeight(0)
+                panel.setMaximumHeight(16777215)
+                layout.setAlignment(panel, Qt.AlignmentFlag(0))
+            else:
+                panel.setFixedHeight(cap)
+                layout.setAlignment(panel, Qt.AlignmentFlag.AlignTop)
 
     def _ensure_chrome_visible(self) -> None:
         if QApplication.activePopupWidget() is not None:
@@ -4281,7 +4357,13 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         elif key == Qt.Key.Key_F2:
             self.rename_current()
         elif key == Qt.Key.Key_Escape:
-            if self._slideshow_timer.isActive():
+            if self._edit_on:
+                # Düzenleme: Esc önce açık kırpma çerçevesini, sonra paneli kapatır (değişiklik varsa sorar)
+                if self._crop_active:
+                    self._cancel_crop()
+                else:
+                    self._edit_request_close()
+            elif self._slideshow_timer.isActive():
                 self._stop_slideshow()
             elif self.isFullScreen():
                 self.toggle_fullscreen()
@@ -4301,6 +4383,11 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
             self.toggle_details()
         elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and alt:
             self.toggle_details()
+        elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self._crop_active and not (ctrl or shift):
+            # Odak çerçevede değilken (panelde bir kaydırıcıya / düğmeye tıklandı) Enter yine kırpmayı uygular;
+            # çerçeve odaktaysa olayı kendisi tüketir, buraya gelmez.
+            if self._crop_overlay is not None and not event.isAutoRepeat():
+                self._crop_overlay.apply()
         elif key == Qt.Key.Key_Delete:
             if shift:
                 self.permanently_delete_current()
@@ -4334,7 +4421,14 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
             else:
                 self.select_file()
         elif key == Qt.Key.Key_E and ctrl:
-            self._reveal_in_explorer()
+            self._reveal_in_explorer()  # Ctrl+Shift+E de buraya düşer (1.1.0'daki gibi)
+        elif key == Qt.Key.Key_X and ctrl and shift and not alt:
+            self.export_current()
+        elif key == Qt.Key.Key_E and not modifiers:
+            self.toggle_edit()
+        elif key == Qt.Key.Key_O and not modifiers and self._edit_on:
+            if not event.isAutoRepeat():
+                self._edit_set_before(True)  # basılı tutulurken özgün görüntü (bırakınca: keyReleaseEvent)
         else:
             super().keyPressEvent(event)
 
@@ -4374,18 +4468,38 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
 
         copy_menu = menu.addMenu(menu_icon("copy"), self.t("copy"))
         add(copy_menu, menu_icon("copy"), self.t("copy_file"), self._copy_file, "Ctrl+C")
-        add(copy_menu, menu_icon("copy"), self.t("copy_image"), self._copy_image, "Ctrl+Shift+C")
+        act_copy_image = add(copy_menu, menu_icon("copy"), self.t("copy_image"), self._copy_image, "Ctrl+Shift+C")
+        # Düzenleme oturumunda tuvalde küçültülmüş önizleme durur: onu kullanan üç eylem kapalıdır (nedeni ipucunda).
+        edit_blocked = [act_copy_image] if self._edit_on else []
 
         add(menu, menu_icon("save"), self.t("save_as"), self.save_current_as, "Ctrl+S")
+        if self._can_export():
+            act_export = add(menu, menu_icon("export"), self.t("export"), self.export_current, "Ctrl+Shift+X")
+            if self._export_blocked_by_edit():
+                act_export.setEnabled(False)
+                act_export.setToolTip(self.t("export_edit_first"))
+                menu.setToolTipsVisible(True)
         add(menu, menu_icon("rename"), self.t("rename"), self.rename_current, "F2")
         if path is not None and path.is_file():
             add(menu, menu_icon("move_to"), self.t("move_to"), self._move_to_folder)
             add(menu, menu_icon("copy_to"), self.t("copy_to"), self._copy_to_folder)
         if self._can_crop():
             add(menu, menu_icon("crop"), self.t("crop"), self._start_crop)
+        if self._edit_on or self._edit_supported(path):
+            add(menu, menu_icon("edit"), self.t("edit"), self.toggle_edit, "E")
         if self._can_set_wallpaper():
-            add(menu, menu_icon("wallpaper"), self.t("set_wallpaper"), self._set_as_wallpaper)
-        add(menu, menu_icon("print"), self.t("print"), self._print_image, "Ctrl+P")
+            act_wall = add(menu, menu_icon("wallpaper"), self.t("set_wallpaper"), self._set_as_wallpaper)
+            if self._edit_on:
+                edit_blocked.append(act_wall)
+        act_print = add(menu, menu_icon("print"), self.t("print"), self._print_image, "Ctrl+P")
+        if self._edit_on:
+            edit_blocked.append(act_print)
+        for act in edit_blocked:
+            act.setEnabled(False)
+            act.setToolTip(self.t("edit_close_first"))
+        if edit_blocked:
+            menu.setToolTipsVisible(True)
+            copy_menu.setToolTipsVisible(True)
         add(menu, menu_icon("open_with"), self.t("open_with"), self._open_with)
         add(menu, menu_icon("folder"), self.t("reveal"), self._reveal_in_explorer, "Ctrl+E")
         self._add_sort_submenu(menu)
@@ -4418,6 +4532,8 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         menu.exec(global_pos)
 
     def _copy_image(self) -> None:
+        if self._edit_blocks_canvas_use():
+            return
         pix = self.canvas.pixmap_item.pixmap()
         if pix.isNull():
             return
@@ -4455,7 +4571,7 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         klasörüne JPEG olarak yazılır: her biçim çalışır, özgün dosya taşınsa da arka plan kalır."""
         from app.core import wallpaper
 
-        if not self._can_set_wallpaper():
+        if self._edit_blocks_canvas_use() or not self._can_set_wallpaper():
             return
         image = self.canvas.pixmap_item.pixmap().toImage()
         rotation = int(getattr(self.canvas, "_rotation", 0)) % 360
@@ -4483,6 +4599,8 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         self._flash(self.t(done_key), msec=1800)
 
     def _print_image(self) -> None:
+        if self._edit_blocks_canvas_use():
+            return
         pix = self.canvas.pixmap_item.pixmap()
         if pix.isNull():
             return
@@ -4558,6 +4676,8 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         path = self.current_file()
         if path is None:
             return
+        if not self._edit_guard(self.delete_current):
+            return
         self._stop_playback(release=True)
         self.canvas.stop_gif()
         unique = self._delete_targets(path)
@@ -4613,6 +4733,8 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
         path = self.current_file()
         if path is None:
             return
+        if not self._edit_guard(self.permanently_delete_current):
+            return
         reply = MessageBox.question(
             self,
             self.t("delete_perm_title"),
@@ -4653,6 +4775,8 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
     def rename_current(self) -> None:
         path = self.current_file()
         if path is None or not path.is_file():
+            return
+        if not self._edit_guard(self.rename_current):
             return
         ext = path.suffix
         prompt = f"{self.t('rename_prompt')} ({ext})" if ext else self.t("rename_prompt")
@@ -4700,6 +4824,9 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
     def save_current_as(self) -> None:
         path = self.current_file()
         if path is None or not path.is_file():
+            return
+        if self._edit_on:
+            self._edit_save_copy()  # düzenleme oturumunda Ctrl+S = Kopya Olarak Kaydet (tuvaldeki kare önizlemedir)
             return
         ext = path.suffix.lower()
         filters = ";;".join([
@@ -4776,9 +4903,15 @@ class MainWindow(MediaActionsMixin, FramelessWindow):
     def dropEvent(self, event) -> None:  # noqa: N802
         urls = event.mimeData().urls()
         if urls:
-            self.load_path(urls[0].toLocalFile())
+            # Bırakma hemen kabul edilir, dosya geri çağrıdan sonra yüklenir (kaydedilmemiş düzenleme sorusu kaynak
+            # uygulamayı dondurmasın: `_queue_dropped`).
+            event.acceptProposedAction()
+            self._queue_dropped(urls[0].toLocalFile())
 
     def closeEvent(self, event) -> None:  # noqa: N802
+        if not self._edit_guard(self.close):
+            event.ignore()  # kaydedilmemiş düzenleme: vazgeçildi ya da kopya kaydediliyor (bitince kapanır)
+            return
         if hasattr(self, "volume_popup"):
             self.volume_popup.hide()
         if hasattr(self, "seek_preview"):

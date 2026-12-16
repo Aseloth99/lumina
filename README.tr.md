@@ -36,7 +36,12 @@ SVG, HDR ekran görüntüleri ve yaygın video kapsayıcıları. Arayüz, koyu, 
 - **Klasörde gezinme**: ok tuşları, küçük resim şeridi, slayt gösterisi ve klasörde dosya belirince otomatik güncelleme.
 - **Galeri görünümü** (`G`): klasörün tamamı küçük resim ızgarası olarak; video süresi ve Canlı rozetleri, boyutu değişen karolar,
   arka planda üretilip diskte saklanan küçük resimler. Binlerce dosyalı klasörlerde de akıcı kalır.
-- **Hafif düzenleme ve dosya işleri**: kırpma, JPEG'de kayıpsız döndürme (yalnızca EXIF yönü), yeniden adlandırma, farklı kaydetme,
+- **Düzenle paneli** (`E`): pozlama, kontrast, açık tonlar, gölgeler, doygunluk, sıcaklık, keskinlik ve düzleştirme; canlı
+  önizleme, Otomatik, basılı tutunca özgün hâli gösteren Önce düğmesi, aynı oturumda kırpma ve döndürme. Varsayılan kayıt
+  kopyadır; özgün dosya yalnızca Üzerine Yaz seçilirse değişir.
+- **Dışa aktarma** (`Ctrl+Shift+X`): JPEG, PNG, WebP ya da AVIF; uzun kenara ya da yüzdeye göre boyut, anlık boyut tahmini,
+  isteğe bağlı boyut sınırı ve konum bilgisini çıkarma seçeneği.
+- **Dosya işleri**: kırpma, JPEG'de kayıpsız döndürme (yalnızca EXIF yönü), yeniden adlandırma, farklı kaydetme,
   klasöre taşıma/kopyalama ve geri alınabilir Geri Dönüşüm Kutusu silmesi.
 - **Ayrıntılar paneli**: dosya bilgisi, EXIF (kamera, lens, konum), çözünürlük ve histogram.
 - **Türkçe ve İngilizce** arayüz, 10 vurgu rengi, sistem tepsisi simgesi ve Rust ile yazılmış hızlı açılış başlatıcısı.
@@ -103,6 +108,9 @@ eşleşen videoları, çift aynı adı taşısın diye yeniden adlandırır. Yal
 
 | | |
 |---|---|
+| Düzenle paneli | `E` ya da kaydırıcı simgeli düğme. Işık (pozlama, kontrast, açık tonlar, gölgeler), renk (doygunluk, sıcaklık), keskinlik ve düzleştirme (±15°, köşeler kendiliğinden kırpılır); hepsi canlı önizlemeli, kaydırıcıya çift tıklamak onu sıfırlar. Otomatik, ışık ayarlarını önerir; Önce düğmesine (ya da `O` tuşuna) basılı tutunca özgün hâli görünür. Panelin içindeki kırpma ve 90° döndürme aynı oturuma aittir ve tek kayıtla yazılır. |
+| Düzenlemeyi kaydetme | "Kopya Olarak Kaydet" (panelde `Ctrl+S`) özgün dosyanın yanına `ad (düzenlenmiş).jpg` adıyla yeni dosya yazar. "Üzerine Yaz" önce sorar ve yalnızca düzenleme dışında hiçbir şeyin kaybolmayacağı dosyalarda sunulur; taşınamayan ek veri içeren dosyalar (örneğin birçok telefon JPEG'inin sonundaki ek blok, HDR kazanç haritası, 16 bit ya da çok sayfalı görüntüler) yalnızca kopya olarak kaydedilir. EXIF, renk profili, DPI ve açıklamalar korunur. Kaydedilmemiş değişiklikle çıkılırsa ne yapılacağı sorulur. |
+| Dışa aktarma | `Ctrl+Shift+X`: JPEG, PNG, WebP ya da AVIF; özgün boyut, piksel olarak uzun kenar ya da yüzde (hiçbir zaman büyütülmez); kalite; isteğe bağlı MB cinsinden boyut sınırı (önce kalite, sonra ölçüler düşürülür); "Konum bilgisini çıkar" GPS konumunu ve onu taşıyabilen diğer blokları siler. Tahmini boyut seçenekler değiştikçe güncellenir. Özgün dosyanın üzerine yazılmaz. |
 | Kırpma | Sürüklenebilir kırpma çerçevesi ve küçük bir araç çubuğu. |
 | Kayıpsız döndürme | JPEG'de yalnızca EXIF yön etiketi yazılır, piksellere dokunulmaz. PNG, BMP, TIFF ve WebP yeniden kodlanır. |
 | Dosya işleri | Yeniden Adlandır (`F2`), Farklı Kaydet (`Ctrl+S`), dosyayı kopyala (`Ctrl+C`), görüntüyü kopyala (`Ctrl+Shift+C`), yazdır (`Ctrl+P`), Klasörde Göster (`Ctrl+E`). |
@@ -187,6 +195,8 @@ py -3.12 -m app [dosya-ya-da-klasör]
 | Tam ekran | `F11` (çift tıklama da çalışır); `Esc` çıkarır |
 | Slayt gösterisi | `F5` |
 | Ayrıntılar paneli | `I`, `Ctrl+I` ya da `Alt+Enter` |
+| Düzenle paneli | `E` (içinde: `Ctrl+S` kopya kaydeder, `O` basılıyken özgün hâl görünür, `R` / `L` döndürür, `Esc` kapatır) |
+| Dışa aktar | `Ctrl+Shift+X` |
 | Yeniden Adlandır | `F2` |
 | Farklı kaydet / yazdır | `Ctrl+S` / `Ctrl+P` |
 | Dosyayı kopyala / görüntüyü kopyala | `Ctrl+C` / `Ctrl+Shift+C` |
@@ -226,7 +236,7 @@ indirme sayfasını açmayı önerir; kaynaktan çalışırken güncelleme kurul
 
 ## Komut satırı (betikler ve yapay zekâ için)
 
-`Lumina.exe --cli <komut>`, betikler ve yapay zekâ ajanları için pencere açmadan dosya ayrıntılarını okur. stdout'a JSON Lines yazar
+`Lumina.exe --cli <komut>`, betikler ve yapay zekâ ajanları için pencere açmadan dosya ayrıntılarını okur ve fotoğraf dışa aktarır. stdout'a JSON Lines yazar
 (ilerleme satırları, sonra tek bir sonuç satırı: `{"ok": true, ...}` ya da `{"ok": false, "error": {"code", "message"}}`) ve
 0 (başarılı), 1 (iş başarısız) ya da 2 (yanlış kullanım) koduyla çıkar. Bilerek görüntüleyici penceresi açan `open` dışında
 pencere, tepsi simgesi, güncelleme denetimi, "Birlikte Aç" kaydı ve ayar değişikliği yoktur; Lumina açıkken de çalışır.
@@ -235,6 +245,7 @@ pencere, tepsi simgesi, güncelleme denetimi, "Birlikte Aç" kaydı ve ayar değ
 |---|---|
 | `info <dosya>` | Tür, boyut, ölçüler, süre ve kare hızı (video), EXIF özeti (kamera, lens, çekim tarihi, ISO, diyafram, pozlama, odak uzaklığı, flaş, renk alanı, GPS) ve Canlı Fotoğraf eşi: gömülü video ya da yanında aynı adlı video. Dosyayı yalnızca okur. |
 | `formats` | Lumina'nın açtığı görüntü ve video uzantıları. |
+| `export <dosya>` | Başka biçimde ya da boyutta kopya kaydeder: `--out` (klasör ya da dosya adı), `--format jpeg\|png\|webp\|avif`, `--long-edge` ya da `--percent`, `--quality`, `--max-mb` (sığmıyorsa `size_limit` hatası verir ve hiçbir şey yazmaz), `--strip-location`, `--auto-enhance` (Düzenle panelindeki Otomatik), `--overwrite` (var olan `--out` dosyası için; özgün dosya hiçbir zaman değişmez). |
 | `open <dosya>` | Dosyayı (ya da klasörü), Dosya Gezgini'nde çift tıklamadaki gibi yeni bir Lumina penceresinde açar ve süreç numarasını verir. Pencere açan tek komuttur. |
 | `help [komut]`, `version` | Tüm komutlar, seçenekler ve örnekler JSON olarak; sürüm. |
 
@@ -257,7 +268,7 @@ dosya başlıklarını okur: genişlik ve yükseklik ekranda göründüğü gibi
 lumina/
 ├── app/
 │   ├── main.py              giriş noktası (QApplication, güncelleme önyüklemesi, pencere)
-│   ├── cli.py               komut satırı (--cli): info, formats, open; pencere kodundan önce çalışır
+│   ├── cli.py               komut satırı (--cli): info, formats, open, export; pencere kodundan önce çalışır
 │   ├── core/                pencere öğesi içermeyen mantık (çoğunda Qt bağımlılığı yok)
 │   │   ├── cli_io.py        ortak komut satırı altyapısı (JSON Lines, çıkış kodları, konsol, Ctrl+C)
 │   │   ├── matcher.py       fotoğraf <-> video çözümü, klasör listesi, kimlikle birleştirme
@@ -268,7 +279,9 @@ lumina/
 │   │   ├── svg_loader.py    SVG taban çizimi; svg_region.py / svg_worker.py bölgeyi işçi süreçte yeniden çizer
 │   │   ├── mpv_backend.py   libmpv arama ve yükleme
 │   │   ├── preview_*.py     kaydırma çubuğu önizleme kareleri
-│   │   ├── image_edit.py    kayıpsız JPEG döndürme, kırpma, kaydetme
+│   │   ├── image_edit.py    kayıpsız JPEG döndürme, kırpma, kaydetme, düzenlenmiş kopya ve üzerine yazma güvenliği
+│   │   ├── adjust.py        düzenleme hesabı (ton, keskinlik, düzleştirme, kırpma); önizleme ve kayıt aynısını kullanır
+│   │   ├── export.py        JPEG / PNG / WebP / AVIF dışa aktarma (boyut, boyut sınırı, konum silme)
 │   │   ├── fileops.py       dosya çiftlerini taşıma / kopyalama; win_shell.py (Geri Dönüşüm Kutusu, Gezgin)
 │   │   ├── updater.py       güncelleme denetimi; update_installer.py, self_update.py, update_boot.py
 │   │   ├── remote_notice.py sunucu duyurusunu ayrıştırma

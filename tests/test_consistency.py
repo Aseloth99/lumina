@@ -948,9 +948,10 @@ class SharedTextsTest(unittest.TestCase):
         self.assertEqual(t("accent_orange", "en"), "Amber")
 
     def test_no_exclamation_mark_and_ellipsis_only_on_picker_or_progress_texts(self) -> None:
-        picker = {"copy_to", "move_to", "open_with", "subtitle_open", "merge_browse_folder", "crop"}
+        # 1.2: "export" seçenekleri ve hedef dosyayı sorar (seçici); kayıt / dışa aktarma / tahmin sürüyor metinleri ilerlemedir
+        picker = {"copy_to", "move_to", "open_with", "subtitle_open", "merge_browse_folder", "crop", "export"}
         progress = {"checking_updates", "crop_saving", "loading", "merge_running", "update_downloading", "update_installing",
-                    "update_restarting"}
+                    "update_restarting", "edit_saving", "export_exporting", "export_estimating"}
         for lang, table in LOCALES.items():
             for key, value in table.items():
                 self.assertNotIn("!", value, f"{lang}.{key}: hata ve bilgi metinlerinde ünlem yok")

@@ -39,6 +39,7 @@ class MediaActionsMixin:
     _shown_image: tuple[str, QImage] | None = None
     _rot_hint_path: str | None = None
     _edit_token = 0
+    _rotation_saving = False  # "döndürmeyi kaydet" arka planda sürüyor
     _autoplaying = False
 
     # ------------------------------------------------------------------ kurulum
@@ -285,11 +286,13 @@ class MediaActionsMixin:
         if path is None or not deg or not image_edit.can_rotate_save(path):
             return
         token = self._next_edit_token()
+        self._rotation_saving = True  # bitene dek düzenleme oturumu açılmaz (dosya yeniden yüklenecek)
         worker = EditWorker(lambda: image_edit.rotate_and_save(path, deg), token)
         worker.signals.done.connect(lambda res, err, tok, p=path: self._on_rotation_saved(err, tok, p))
         self.pool.start(worker)
 
     def _on_rotation_saved(self, err: str, _token: int, path: Path) -> None:
+        self._rotation_saving = False
         if err:
             MessageBox.warning(self, self.t("error"), self.t("rotate_fail").format(translate_error(err, self.lang)))
             return
@@ -314,16 +317,22 @@ class MediaActionsMixin:
     def _start_crop(self) -> None:
         if not self._can_crop():
             return
+        in_edit = bool(getattr(self, "_edit_on", False))
+        if in_edit and self._edit_crop_prepare():
+            return  # oturumda kırpılmış kare gösteriliyor: çerçeve, kırpılmamış kare gelince açılır
         self._stop_slideshow()
         self.canvas.reset_view_to_fit()
         self._crop_active = True
         labels = {
             "free": self.t("crop_free"),
             "cancel": self.t("crop_cancel"),
-            "save": self.t("crop_save"),
+            # düzenleme oturumunda çerçeve dosya yazmaz, oturuma uygulanır
+            "save": self.t("edit_crop_apply" if in_edit else "crop_save"),
         }
         self._crop_overlay = CropOverlay(self.canvas, labels)
         self._crop_overlay.finished.connect(self._finish_crop)
+        if in_edit:
+            self._edit_crop_opened(self._crop_overlay)
 
     def _cancel_crop(self) -> None:
         if self._crop_active:
@@ -336,6 +345,9 @@ class MediaActionsMixin:
             overlay.hide()
             overlay.deleteLater()
         self.canvas.setFocus()
+        if getattr(self, "_edit_on", False):
+            self._edit_crop_finished(frac)  # düzenleme oturumu: kırpma oturumda saklanır, tek Kaydet yazar
+            return
         src = self.current_file()
         if frac is None or src is None:
             return
@@ -372,6 +384,8 @@ class MediaActionsMixin:
         path = self.current_file()
         if path is None or not path.is_file():
             return
+        if move and not self._edit_guard(self._move_to_folder):
+            return  # kaydedilmemiş düzenleme: vazgeçildi ya da önce kopya kaydediliyor
         start = str(path.parent)
         chosen = QFileDialog.getExistingDirectory(self, self.t("move_pick" if move else "copy_pick"), start)
         if not chosen:

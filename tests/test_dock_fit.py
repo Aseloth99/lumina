@@ -220,6 +220,19 @@ class DockFitTest(unittest.TestCase):
             w.resize(1280, 800)
             self._settle()
 
+    def test_the_rotate_button_turns_the_way_its_tooltip_and_the_r_key_do(self) -> None:
+        """Hata (ilk sürümden beri): alt çubuktaki düğme "Sağa Döndür (R / Ctrl+R)" diyor, saat yönünde ok
+        gösteriyor ama sola döndürüyordu; R tuşu ise sağa döndürür."""
+        w = self.win
+        start = w.canvas._rotation
+        try:
+            self.assertIn(w.t("rot_right"), w.btn_rot_right.toolTip())
+            w.btn_rot_right.click()
+            _pump(5)
+            self.assertEqual((w.canvas._rotation - start) % 360, 90, "saat yönünde (Qt'de artı açı)")
+        finally:
+            w.canvas.rotate_step(-((w.canvas._rotation - start) % 360))
+
 
 class DockFitScaledTest(unittest.TestCase):
     """Aynı denetimler %150 ölçekte (QT_SCALE_FACTOR süreç başında okunur: ayrı, konsolsuz bir süreç)."""
@@ -234,7 +247,7 @@ class DockFitScaledTest(unittest.TestCase):
             errors="replace", timeout=300, creationflags=NO_WINDOW,
         )
         self.assertEqual(proc.returncode, 0, proc.stdout[-3000:] + proc.stderr[-3000:])
-        self.assertRegex(proc.stderr, r"Ran 4 tests")
+        self.assertRegex(proc.stderr, r"Ran 5 tests")
 
 
 if __name__ == "__main__":

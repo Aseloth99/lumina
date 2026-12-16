@@ -37,8 +37,13 @@ SVG, HDR screenshots and common video containers. The interface is a frameless w
 - **Folder browsing** with arrow keys, a filmstrip, a slideshow and live updates when files appear in the folder.
 - **Gallery view** (`G`): the whole folder as a grid of thumbnails with video duration and Live badges, resizable tiles and
   thumbnails made in the background and cached on disk, so folders with thousands of files stay smooth.
-- **Light editing and file operations**: crop, lossless JPEG rotation (EXIF orientation only), rename, save as,
-  move or copy to a folder, and delete to the Recycle Bin with undo.
+- **Edit panel** (`E`): exposure, contrast, highlights, shadows, saturation, temperature, sharpness and straighten
+  with a live preview, Auto, a hold-to-compare Before button, crop and rotation in the same session. Saves a copy by
+  default; the original is only replaced when you choose Overwrite.
+- **Export** (`Ctrl+Shift+X`): JPEG, PNG, WebP or AVIF, resized by long edge or percent, with a live size estimate,
+  an optional size limit and an option to remove the location.
+- **File operations**: crop, lossless JPEG rotation (EXIF orientation only), rename, save as, move or copy to a
+  folder, and delete to the Recycle Bin with undo.
 - **Details panel** with file information, EXIF (camera, lens, location), resolution and a histogram.
 - **Turkish and English** interface, 10 accent colors, tray icon, and a fast-start launcher written in Rust.
 
@@ -104,6 +109,9 @@ matches a photo so that the pair shares a name. It only renames videos and never
 
 | | |
 |---|---|
+| Edit panel | `E` or the sliders button. Light (exposure, contrast, highlights, shadows), colour (saturation, temperature), sharpness and straighten (±15°, corners are cropped away automatically), each with a live preview; double-click a slider to reset it. Auto suggests the light settings; hold Before (or `O`) to see the original. Crop and 90° rotation inside the panel belong to the same session and are written by one save. |
+| Saving an edit | "Save a Copy" (`Ctrl+S` in the panel) writes a new file next to the original, named `name (edited).jpg`. "Overwrite" asks first and is offered only where nothing but the edit is lost; files with extra data that cannot be carried over (for example the trailer many phone JPEGs have, HDR gain maps, 16-bit or multi-page images) can only be saved as a copy. EXIF, the colour profile, DPI and captions are kept. Leaving with unsaved changes asks what to do. |
+| Export | `Ctrl+Shift+X`: JPEG, PNG, WebP or AVIF; original size, long edge in pixels or percent (never enlarged); quality; an optional size limit in MB (quality is lowered first, then the dimensions); "Remove location" drops the GPS position and other blocks that can hold it. The estimated size updates as you change the options. The original is never replaced. |
 | Crop | Drag-able crop frame with a small toolbar. |
 | Lossless rotation | For JPEG only the EXIF orientation tag is written, pixels are untouched. PNG, BMP, TIFF and WebP are re-encoded. |
 | File actions | Rename (`F2`), Save As (`Ctrl+S`), copy file (`Ctrl+C`), copy image (`Ctrl+Shift+C`), print (`Ctrl+P`), show in Explorer (`Ctrl+E`). |
@@ -190,6 +198,8 @@ py -3.12 -m app [file-or-folder]
 | Full screen | `F11` (double-click also works); `Esc` leaves |
 | Slideshow | `F5` |
 | Details panel | `I`, `Ctrl+I` or `Alt+Enter` |
+| Edit panel | `E` (inside it: `Ctrl+S` saves a copy, hold `O` to see the original, `R` / `L` rotate, `Esc` closes) |
+| Export | `Ctrl+Shift+X` |
 | Rename | `F2` |
 | Save as / print | `Ctrl+S` / `Ctrl+P` |
 | Copy file / copy image | `Ctrl+C` / `Ctrl+Shift+C` |
@@ -229,7 +239,7 @@ download page instead, and running from source cannot install updates.
 
 ## Command line (for scripts and AI)
 
-`Lumina.exe --cli <command>` reads file details without opening a window, for scripts and AI agents. It writes JSON Lines to
+`Lumina.exe --cli <command>` reads file details and exports photos without opening a window, for scripts and AI agents. It writes JSON Lines to
 stdout (progress lines, then one result line `{"ok": true, ...}` or `{"ok": false, "error": {"code", "message"}}`) and exits with
 0 (success), 1 (the job failed) or 2 (wrong usage). Apart from `open`, which opens a viewer window on purpose, there is no window,
 tray icon, update check, "Open with" registration or setting change, and it also works while Lumina is open.
@@ -238,6 +248,7 @@ tray icon, update check, "Open with" registration or setting change, and it also
 |---|---|
 | `info <file>` | Type, size, dimensions, duration and frame rate (videos), EXIF summary (camera, lens, date taken, ISO, aperture, exposure, focal length, flash, colour space, GPS) and the Live Photo pair: embedded video or a video with the same name next to it. Only reads the file. |
 | `formats` | The image and video extensions Lumina opens. |
+| `export <file>` | Saves a copy in another format or size: `--out` (folder or file name), `--format jpeg\|png\|webp\|avif`, `--long-edge` or `--percent`, `--quality`, `--max-mb` (fails with `size_limit` and writes nothing when it cannot fit), `--strip-location`, `--auto-enhance` (the Edit panel's Auto), `--overwrite` (an existing `--out` file, never the original). |
 | `open <file>` | Shows the file (or folder) in a new Lumina window, as a double-click in File Explorer does, and returns its process id. The only command that opens a window. |
 | `help [command]`, `version` | Every command, option and example as JSON; the version. |
 
@@ -261,7 +272,7 @@ headers: width and height are as shown on screen (EXIF orientation applied), and
 lumina/
 ├── app/
 │   ├── main.py              entry point (QApplication, update boot, window spawn)
-│   ├── cli.py               command line (--cli): info, formats, open; runs before any window code
+│   ├── cli.py               command line (--cli): info, formats, open, export; runs before any window code
 │   ├── core/                logic without widgets (most of it has no Qt dependency)
 │   │   ├── cli_io.py        shared command-line plumbing (JSON Lines, exit codes, console, Ctrl+C)
 │   │   ├── matcher.py       photo <-> video resolution, folder listing, ID-based merge
@@ -272,7 +283,9 @@ lumina/
 │   │   ├── svg_loader.py    SVG base render; svg_region.py / svg_worker.py region re-render in a worker process
 │   │   ├── mpv_backend.py   libmpv discovery and loading
 │   │   ├── preview_*.py     seek-bar preview frames
-│   │   ├── image_edit.py    lossless JPEG rotate, crop, save
+│   │   ├── image_edit.py    lossless JPEG rotate, crop, save, edited copies and overwrite safety
+│   │   ├── adjust.py        edit maths (tone, sharpen, straighten, crop) shared by preview and save
+│   │   ├── export.py        export to JPEG / PNG / WebP / AVIF (resize, size limit, location removal)
 │   │   ├── fileops.py       move / copy of file pairs; win_shell.py (Recycle Bin, Explorer)
 │   │   ├── updater.py       update check; update_installer.py, self_update.py, update_boot.py
 │   │   ├── remote_notice.py server announcement parsing

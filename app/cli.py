@@ -30,7 +30,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
-from app.core.cli_io import Command, CliError, CliUsageError, run
+from app.core.cli_io import Command, CliError, CliUsageError, Option, run
 from app.core.version import __version__
 
 APP_ID = "Lumina"
@@ -38,8 +38,8 @@ PROGRAM = "Lumina.exe"
 
 DESCRIPTION = (
     "Lumina is a photo and video viewer (Live Photos and Motion Photos, HEIC, RAW, SVG, video). This command line "
-    "reads file details and lists the supported formats without opening a window; 'open' shows a file in a new "
-    "Lumina window."
+    "reads file details, lists the supported formats and exports a photo to another format or size without opening "
+    "a window; 'open' shows a file in a new Lumina window."
 )
 NOTES = [
     "'info' only reads the file. Sizes are in bytes, times are ISO 8601 (local time; EXIF dates have no time zone), "
@@ -54,6 +54,12 @@ NOTES = [
     "be read, \"readable\" is false and \"problem\" says why: \"too_large\" (over Lumina's pixel limit; width and "
     "height are the declared size) or \"cannot_read\". An SVG without width, height or viewBox has no fixed size: "
     "width and height are null and \"aspect_ratio\" is given when it can be measured.",
+    "'export' writes a new file and never changes the original: without --out the copy goes next to the photo under "
+    "a free name; an existing --out file is replaced only with --overwrite. The EXIF data is kept (orientation is "
+    "applied to the pixels; --strip-location removes the GPS position), the colour profile is kept, and nothing is "
+    "enlarged. With --max-mb the quality is lowered first (not below 30) and then the dimensions; when even that "
+    "cannot fit, the command fails with \"size_limit\" and writes nothing. It is the only command that writes a "
+    "file besides --result.",
     "'open' starts a new Lumina window with the file (or folder), exactly as a double-click in File Explorer does, "
     "and returns at once with its process id. Lumina opens every file in its own window; nothing is sent to windows "
     "that are already open. It is the only command that opens a window.",
@@ -523,6 +529,155 @@ def _open(ctx) -> dict:
     return {"path": str(path), "pid": proc.pid, "new_window": True}
 
 
+# --------------------------------------------------------------------------------------------- dışa aktarma
+def _int_between(low: int, high: int):
+    def convert(text: str) -> int:
+        try:
+            value = int(text.strip())
+        except ValueError:
+            raise ValueError(f"expected a whole number from {low} to {high}") from None
+        if not low <= value <= high:
+            raise ValueError(f"expected a whole number from {low} to {high}")
+        return value
+    return convert
+
+
+def _megabytes(text: str) -> float:
+    try:
+        value = float(text.strip().replace(",", "."))
+    except ValueError:
+        raise ValueError("expected a size in megabytes, e.g. 2 or 0.5") from None
+    if not 0.0001 <= value <= 100_000:  # nan da buraya düşer
+        raise ValueError("expected a size in megabytes, e.g. 2 or 0.5")
+    return value
+
+
+def _export_destination(ctx, source: Path, fmt: Optional[str]) -> tuple[Optional[Path], Path, str]:
+    """(hedef dosya ya da None, hedef klasör, biçim). ``--out`` bir klasörse ad kendiliğinden seçilir; dosyaysa biçim
+    uzantısından gelir (``--format`` ile çelişemez)."""
+    from app.core.export import FORMATS
+
+    given = ctx.opts["out"]
+    if given is None:
+        return None, source.parent, fmt or "jpeg"
+    if not given.strip():
+        raise CliUsageError("invalid_value", "--out is empty.")
+    target = Path(os.path.abspath(given))
+    try:
+        is_dir = target.is_dir()
+    except OSError:
+        is_dir = False
+    if is_dir:
+        return None, target, fmt or "jpeg"
+    if given.endswith(("/", "\\")):
+        raise CliUsageError("path_not_found", f"Folder not found: {target}")
+    by_suffix = {suffix: name for name, suffix in FORMATS.items()}
+    by_suffix.update({".jpeg": "jpeg", ".jpe": "jpeg"})
+    named = by_suffix.get(target.suffix.lower())
+    if named is None:
+        raise CliUsageError(
+            "invalid_value", f"--out must be an existing folder or a file name ending in "
+                             f"{', '.join(sorted(by_suffix))}: {target}",
+        )
+    if fmt is not None and fmt != named:
+        raise CliUsageError("invalid_value", f"--format {fmt} does not match the file name {target.name}.")
+    try:
+        parent_ok = target.parent.is_dir()
+    except OSError:
+        parent_ok = False
+    if not parent_ok:
+        raise CliUsageError("path_not_found", f"Folder not found: {target.parent}")
+    return target, target.parent, named
+
+
+_SAME_FILE_TEXT = "The destination is the original file; export never overwrites the original."
+
+
+def _auto_enhanced(source: Path):
+    """(düzeltilmiş PIL görüntü, kullanılan ayarlar). Düzenle panelindeki "Otomatik" ile aynı hesap."""
+    import numpy as np
+    from PIL import Image
+
+    from app.core import adjust
+    from app.core.image_edit import load_edit_source
+
+    image, meta = load_edit_source(source)
+    pixels = np.asarray(image)
+    suggestion = adjust.auto_adjust(pixels)
+    out = Image.fromarray(adjust.apply(pixels, suggestion))
+    if meta.get("icc_profile"):
+        out.info["icc_profile"] = meta["icc_profile"]
+    return out, {name: getattr(suggestion, name) for name in adjust.TONE_FIELDS if getattr(suggestion, name)}
+
+
+def _export(ctx) -> dict:
+    from app.core import export as ex
+    from app.core.svg_loader import SVG_EXTS
+
+    source = _existing(ctx, folder_ok=False)
+    suffix = source.suffix.lower()
+    if _kind(suffix) != "image" or suffix in SVG_EXTS:
+        raise CliError("unsupported_type", f"Only photos can be exported: {source.name}", {"path": str(source)})
+    o = ctx.opts
+    if o["long_edge"] is not None and o["percent"] is not None:
+        raise CliUsageError("invalid_value", "Give --long-edge or --percent, not both.")
+    dest, folder, fmt = _export_destination(ctx, source, o["format"])
+    limit_mb = o["max_mb"]
+    opts = ex.ExportOptions(
+        fmt=fmt, long_edge=o["long_edge"], percent=o["percent"], quality=o["quality"],
+        strip_location=bool(o["strip_location"]),
+        max_bytes=int(limit_mb * 1024 * 1024) if limit_mb is not None else None,
+    )
+    if dest is None:
+        dest = ex.default_export_path(source, folder, opts)
+    elif ex._same_file(dest, source):
+        # Önce bu: "zaten var (--overwrite kullan)" demek yanıltırdı, --overwrite de özgün dosyayı değiştirmez.
+        raise CliUsageError("invalid_value", _SAME_FILE_TEXT)
+    elif dest.exists() and not o["overwrite"]:
+        raise CliError("destination_exists", f"The destination already exists (use --overwrite): {dest}",
+                       {"path": str(dest)})
+    ctx.progress(stage="reading")
+    enhanced: Optional[dict] = None
+    try:
+        image = None
+        if o["auto_enhance"]:
+            image, enhanced = _auto_enhanced(source)
+        ctx.progress(stage="encoding", format=fmt)
+        result = ex.export_image(source, dest, opts, image, require_fit=True)
+    except ValueError as exc:
+        text = str(exc)
+        if text == ex.SAME_FILE_ERROR:
+            raise CliUsageError("invalid_value", _SAME_FILE_TEXT) from None
+        if text == ex.LIMIT_ERROR:
+            raise CliError("size_limit", f"The photo cannot be made to fit in {limit_mb:g} MB as {fmt}; nothing "
+                                         f"was written.", {"max_mb": limit_mb}) from None
+        if text == ex.NO_AVIF_ERROR:
+            raise CliError("encoder_missing", "This build cannot write AVIF.") from None
+        raise CliError("export_failed", "The photo could not be exported.", {"path": str(source)}) from None
+    except CliError:
+        raise
+    except MemoryError:
+        raise CliError("export_failed", "The photo is too large to export.", {"path": str(source)}) from None
+    except OSError as exc:
+        raise CliError("export_failed", f"The photo could not be exported: {exc.strerror or type(exc).__name__}",
+                       {"path": str(source)}) from None
+    except Exception as exc:  # noqa: BLE001 - çözücü / kodlayıcı hatası: tür adı yeter, iç ayrıntı çıktıya girmez
+        raise CliError("export_failed", f"The photo could not be exported ({type(exc).__name__}).",
+                       {"path": str(source)}) from None
+    ctx.finishing()
+    return {
+        "path": str(result.path),
+        "source": str(source),
+        "format": fmt,
+        "width": result.width,
+        "height": result.height,
+        "size_bytes": result.size_bytes,
+        "quality": None if fmt == "png" else result.quality,
+        "location_removed": bool(o["strip_location"]),
+        "auto_enhanced": enhanced,
+    }
+
+
 def build_commands() -> list[Command]:
     p = f"{PROGRAM} --cli"
     return [
@@ -559,6 +714,39 @@ def build_commands() -> list[Command]:
             arguments_help="The photo, video or folder to show.",
             result="path, pid (the new Lumina window's process), new_window.",
             examples=[f'{p} open "C:\\Photos\\IMG_1234.HEIC"'],
+        ),
+        Command(
+            name="export",
+            summary="Save a copy of a photo in another format or size (JPEG, PNG, WebP, AVIF). Can fit a size limit, "
+                    "remove the location and auto-enhance. The original is never changed.",
+            handler=_export,
+            min_args=1,
+            max_args=1,
+            arguments="FILE",
+            arguments_help="The photo to export (any photo type from the formats command except SVG).",
+            options=[
+                Option("--out", "Destination: an existing folder (the name is chosen and never replaces a file) or a "
+                                "file name ending in .jpg, .png, .webp or .avif. Default: the photo's own folder.",
+                       "PATH"),
+                Option("--format", "Output format. Default: from the --out file name, otherwise jpeg.", "FORMAT",
+                       ("jpeg", "png", "webp", "avif")),
+                Option("--long-edge", "Longest side in pixels (never enlarges).", "PIXELS",
+                       convert=_int_between(1, 65535)),
+                Option("--percent", "Size as a percentage of the original, 1-100.", "N", convert=_int_between(1, 100)),
+                Option("--quality", "Quality 1-100 (ignored for png).", "N", default=85,
+                       convert=_int_between(1, 100)),
+                Option("--max-mb", "Fit the file under this size in megabytes: quality is lowered first (not below "
+                                   "30), then the dimensions. Fails with size_limit, writing nothing, when it "
+                                   "cannot fit.", "MB", convert=_megabytes),
+                Option("--strip-location", "Remove the GPS position from the copy."),
+                Option("--auto-enhance", "Apply the Edit panel's Auto correction (exposure, contrast, highlights, "
+                                         "shadows) to the copy."),
+                Option("--overwrite", "Replace the --out file if it exists (never the original)."),
+            ],
+            result="path, source, format, width, height, size_bytes, quality (null for png), location_removed, "
+                   "auto_enhanced (the settings Auto chose, {} when none were needed, null without --auto-enhance).",
+            examples=[f'{p} export photo.heic --out "C:\\Temp" --long-edge 2000',
+                      f"{p} export photo.jpg --out small.webp --max-mb 0.5 --strip-location"],
         ),
     ]
 

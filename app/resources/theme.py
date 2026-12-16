@@ -693,6 +693,18 @@ def _base_stylesheet(theme: str, accent: str | None = None) -> str:
             background: transparent;
             border: none;
         }}
+        /* düzenleme paneli (1.2): Ayrıntılar paneliyle aynı yuva ve aynı zemin */
+        QFrame#editPanel {{
+            background-color: {p['panel']};
+            border: 1px solid {panel_border};
+            border-radius: 14px;
+        }}
+        QFrame#editPanel QWidget#editBody,
+        QScrollArea#editScroll,
+        QScrollArea#editScroll > QWidget > QWidget {{
+            background: transparent;
+            border: none;
+        }}
         QLabel#detailsTitle {{ font-size: 16px; font-weight: 700; color: {details_title}; }}
         QLabel#detailsKey {{ font-size: 11px; font-weight: 600; color: {p['text_muted']}; letter-spacing: 0.3px; }}
         QLabel#detailsValue {{ font-size: 13px; color: {details_value}; }}
@@ -897,6 +909,10 @@ def glass_stylesheet(theme: str, accent: str | None = None) -> str:
             border: none;
         }}
         QFrame#detailsPanel {{
+            background: transparent;
+            border: none;
+        }}
+        QFrame#editPanel {{
             background: transparent;
             border: none;
         }}

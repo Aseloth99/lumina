@@ -65,7 +65,8 @@ class ChipLayoutTest(unittest.TestCase):
         w = self.win
         w.load_path(self.long_file)
         end = time.time() + 5
-        while time.time() < end and not w.lbl_filename.text():
+        # Klasör listesi de beklenir: geç gelirse test_d pencereyi boşalttıktan sonra dosyayı geri getirir (seyrek kırılma).
+        while time.time() < end and not (w.lbl_filename.text() and w._folder_ready):
             QCoreApplication.processEvents()
             time.sleep(0.01)
         self.assertTrue(w.file_chip.isVisible())
