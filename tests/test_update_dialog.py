@@ -224,6 +224,24 @@ class DialogTest(unittest.TestCase):
             self.assertTrue(dialog.background_hint.isHidden(), step)
         dialog.allow_close()
 
+    def test_reopened_window_joining_a_download_is_not_stretched(self):
+        """İndirme sürerken kapatılıp yeniden açılan pencere ilk açılıştaki boyda kalır (1.3.1'de ekran boyu uzuyordu:
+        durum, pencere gösterilmeden ve iç alanın genişliği belli olmadan ölçülüyordu)."""
+        fresh = self.shown(self.make(notes="• Düzeltme: kısa bir not.", size=141_100_000))
+        for _ in range(3):
+            QCoreApplication.processEvents()
+        fresh_height = fresh.height()
+        fresh.allow_close()
+        rejoined = self.make(notes="• Düzeltme: kısa bir not.", size=141_100_000)
+        rejoined.show_downloading_state()  # updates.py böyle yapar: önce durum, sonra gösterim
+        self.shown(rejoined)
+        for _ in range(3):
+            QCoreApplication.processEvents()
+        self.assertLess(rejoined.height(), fresh_height + 60)
+        self.assertFalse(rejoined.progress_bar.isHidden())
+        self.assertGreaterEqual(rejoined.body_host.height(), rejoined.body_host.layout().minimumSize().height())
+        rejoined.allow_close()
+
     def test_later_and_escape_when_idle_defer_once(self):
         dialog = self.shown(self.make())
         dialog.later_btn.click()

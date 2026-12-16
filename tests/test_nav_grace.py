@@ -128,8 +128,8 @@ class ArrowsKeepBrowsingTest(_GraceCase):
                     self.assertEqual(self._current(), self.v1, "uzun ya da süresi bilinmeyen video sarar")
                     self.assertEqual(self.skips, [-5000])
         with mock.patch.object(w.player, "duration", return_value=2000):
-            w._skip_video(-15000)
-        self.assertEqual(self.skips[-1], -15000, "Shift+← kısa klipte de sarar")
+            w._skip_video(-5000)
+        self.assertEqual(self.skips[-1], -5000, "Shift+← kısa klipte de sarar")
 
     def test_the_three_seconds_count_from_when_playback_starts(self) -> None:
         w = self.win
@@ -144,7 +144,7 @@ class ArrowsKeepBrowsingTest(_GraceCase):
         actions = {
             "duraklat (Boşluk / tık)": w.toggle_live_playback,
             "zaman çubuğu": w._on_seek_pressed,
-            "Shift+← sarma": lambda: w._skip_video(-15000),
+            "Shift+← sarma": lambda: w._skip_video(-5000),
             "kare kare": lambda: w._step_frame(1),
             "hız": lambda: w._step_speed(1),
             "ses": lambda: w._volume_key(5),

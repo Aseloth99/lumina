@@ -102,8 +102,8 @@ class ArrowsAfterTheEndTest(_WindowCase):
         self._show_video()
         self._finish()
         with mock.patch.object(w.player, "seek_from_end", return_value=True) as seek,              mock.patch.object(w, "next_image") as nxt, mock.patch.object(w, "prev_image") as prv:
-            w._skip_video(-15000)  # Shift+←
-        self.assertEqual([c.args[0] for c in seek.call_args_list], [-15000])
+            w._skip_video(-5000)  # Shift+←
+        self.assertEqual([c.args[0] for c in seek.call_args_list], [-5000])
         nxt.assert_not_called()
         prv.assert_not_called()
 
@@ -153,6 +153,98 @@ class ArrowsAfterTheEndTest(_WindowCase):
             w._nav_or_seek(1, 5000)
         seek.assert_not_called()
         nxt.assert_called_once()
+
+
+
+class ArrowsAtTheVideoEdgeTest(_WindowCase):
+    """Videonun ucunda (duraklatılmış ya da oynayan) sarılacak yer kalmadı: → sonraki, ← (başta) önceki dosya. Basılı
+    tutulan ok uçta durur; bırakılıp yeniden basılınca geçer. Ortada oklar yine 5 sn sarar."""
+
+    def _paused_at(self, pos: int, dur: int = 60000):
+        w = self.win
+        w.image_files = [self.v1, self.v2]
+        w.current_idx = 0
+        w.display_current()
+        w.player._ended = False
+        w.player._playing = False
+        w.player._is_paused = True
+        w._playing = False
+        w._opening_play = False
+        w._nav_grace = False
+        w._last_arrow = None
+        return mock.patch.multiple(w.player, position=mock.Mock(return_value=pos), duration=mock.Mock(return_value=dur))
+
+    def test_right_arrow_at_the_end_of_a_paused_video_goes_to_the_next_file(self) -> None:
+        w = self.win
+        with self._paused_at(59700), mock.patch.object(w.player, "skip") as skip, \
+             mock.patch.object(w, "next_image") as nxt:
+            w._nav_or_seek(1, 5000)
+        skip.assert_not_called()
+        nxt.assert_called_once()
+
+    def test_left_arrow_at_the_start_goes_to_the_previous_file(self) -> None:
+        w = self.win
+        with self._paused_at(300), mock.patch.object(w.player, "skip") as skip, \
+             mock.patch.object(w, "prev_image") as prv:
+            w._nav_or_seek(-1, 5000)
+        skip.assert_not_called()
+        prv.assert_called_once()
+
+    def test_arrows_in_the_middle_still_seek(self) -> None:
+        w = self.win
+        with self._paused_at(30000), mock.patch.object(w.player, "skip") as skip, \
+             mock.patch.object(w, "next_image") as nxt, mock.patch.object(w, "prev_image") as prv:
+            w._nav_or_seek(1, 5000)
+            w._last_arrow = None
+            w._nav_or_seek(-1, 5000)
+        self.assertEqual([c.args[0] for c in skip.call_args_list], [5000, -5000])
+        nxt.assert_not_called()
+        prv.assert_not_called()
+
+    def test_a_held_arrow_stops_at_the_end_and_a_new_press_moves_on(self) -> None:
+        import time
+
+        w = self.win
+        with self._paused_at(59700), mock.patch.object(w.player, "skip") as skip, \
+             mock.patch.object(w, "next_image") as nxt:
+            w._last_arrow = (1, time.monotonic())  # otomatik tekrar: ok basılı tutuluyor
+            w._nav_or_seek(1, 5000)
+            nxt.assert_not_called()
+            skip.assert_called_once_with(5000)  # oynatıcı sonda kalır, sonraki videoya kayılmaz
+            w._last_arrow = (1, time.monotonic() - 1.0)  # ok bırakıldı, yeniden basıldı
+            w._nav_or_seek(1, 5000)
+        nxt.assert_called_once()
+
+    def test_shift_arrows_skip_five_seconds(self) -> None:
+        from PyQt6.QtGui import QKeySequence, QShortcut
+
+        w = self.win
+        found = {}
+        for sc in w.findChildren(QShortcut):
+            text = sc.key().toString(QKeySequence.SequenceFormat.PortableText)
+            if text in ("Shift+Left", "Shift+Right"):
+                found[text] = sc
+        self.assertEqual(sorted(found), ["Shift+Left", "Shift+Right"])
+        with mock.patch.object(w, "_skip_video") as skip:
+            found["Shift+Right"].activated.emit()
+            found["Shift+Left"].activated.emit()
+        self.assertEqual([c.args[0] for c in skip.call_args_list], [5000, -5000])
+
+
+class CloseHidesAtOnceTest(_WindowCase):
+    def test_window_is_hidden_and_video_paused_before_the_slow_shutdown(self) -> None:
+        w = self.win
+        w.image_files = [self.v1, self.v2]
+        w.current_idx = 0
+        w.display_current()
+        w._playing = True
+        seen: list[bool] = []
+        with mock.patch.object(w.player, "pause", return_value=True) as pause, \
+             mock.patch.object(w.player, "shutdown", side_effect=lambda: seen.append(w.isVisible())):
+            w.close()
+        self.assertEqual(seen, [False], "oynatıcı kapanırken pencere zaten gizli")
+        pause.assert_called_once()  # ses hemen kesilir
+
 
 
 if __name__ == "__main__":

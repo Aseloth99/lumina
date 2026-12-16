@@ -10,7 +10,7 @@ Pencere çerçevesi (özel üst çubuk, 12 px köşe, vurgu çizgisi) `ChromeDia
 
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -238,12 +238,24 @@ class UpdateDialog(ChromeDialog):
         self._allow_close = True
 
     # ------------------------------------------------------------------ durumlar
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        if getattr(self, "_fit_pending", False):
+            self._fit_pending = False
+            QTimer.singleShot(0, self._fit)  # yerleşim gösterimden sonra oturur
+
     def _set_state(self, state: str) -> None:
         self._state = state
         self._fit()
 
     def _fit(self) -> None:
         """Etiketler sarıldığı için yükseklik genişliğe bağlı: içerik sığmıyorsa pencere büyür (kırpılma yok)."""
+        if not self.isVisible():
+            # Pencere henüz gösterilmedi (yeniden açılan pencere indirmeye katılırken durum gösterilmeden ayarlanır):
+            # iç alanın genişliği daha belli değil (100 px gibi), dar genişlikte sarılan etiketler yüksekliği şişirir ve
+            # pencere ekran boyu uzardı. Gösterildikten sonra bir kez ölçülür.
+            self._fit_pending = True
+            return
         layout = self.body_host.layout()
         if layout is None:
             return

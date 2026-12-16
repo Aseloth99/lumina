@@ -544,8 +544,12 @@ class BottomDock(QFrame):
 
     def update_dock_geometry(self, window_width: int) -> None:
         """Pencere genişliğine ve içerik miktarına göre dock boyutunu ayarla."""
-        # Taşıyıcının iki yanındaki 10 px pay + 4 px: dock taşıyıcısından taşmaz (düğmeler kırpılmaz).
-        max_dock_w = min(2200 if window_width >= 2560 else 1280, max(360, window_width - 24))
+        # Taşıyıcının iki yanındaki 10 px pay + 4 px: dock taşıyıcısından taşmaz (düğmeler kırpılmaz). Genişlik
+        # pencereyle birlikte büyür (iki yanda pencerenin ~%3'ü boş kalır, en çok 2200 px): şerit, boş kalan yerde daha
+        # çok komşu gösterir. Eskiden 2560 px'ten dar pencerede dock 1280 px'te kalıyordu; 1600 px'lik pencerede şeridin
+        # yanında kullanılmayan geniş bir boşluk görünüyordu.
+        side = int(window_width * 0.03)
+        max_dock_w = min(2200, max(360, window_width - 24 - 2 * side))
         self.fit_items(max_dock_w)
         is_video = bool(self._is_video or (self.seek is not None and self.seek.isVisible()))
 

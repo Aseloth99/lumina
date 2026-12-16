@@ -233,6 +233,10 @@ _DRAG_EVENT_TYPES = frozenset(
 )
 
 
+# Videonun ucunda oklar dosya değiştirir (bkz. MainWindow._nav_or_seek): uç payı ve basılı tutma eşiği.
+VIDEO_EDGE_MS = 700
+ARROW_REPEAT_S = 0.3
+
 class MainWindow(MarkupSessionMixin, EditSessionMixin, MediaActionsMixin, FavoritesMixin, FramelessWindow):
     def __init__(self, initial_path: str | None = None) -> None:
         startup_trace.mark("window_init")
@@ -319,6 +323,7 @@ class MainWindow(MarkupSessionMixin, EditSessionMixin, MediaActionsMixin, Favori
         self._browsing = False  # sıradaki display_current bir gezinmenin sonucu mu
         self._nav_grace_wanted = False  # gösterilen öğeye gezinerek gelindi
         self._nav_grace = False  # pencere açık
+        self._last_arrow: tuple[int, float] | None = None  # (yön, zaman): basılı tutulan ok videonun ucundan taşmasın
         self._nav_grace_timer = QTimer(self)
         self._nav_grace_timer.setSingleShot(True)
         self._nav_grace_timer.setInterval(NAV_GRACE_MS)
@@ -2021,8 +2026,10 @@ class MainWindow(MarkupSessionMixin, EditSessionMixin, MediaActionsMixin, Favori
         # Navigasyon / video atlama
         bind(Qt.Key.Key_Left, lambda: self._nav_or_seek(-1, 5000))
         bind(Qt.Key.Key_Right, lambda: self._nav_or_seek(1, 5000))
-        bind(QKeySequence("Shift+Left"), lambda: self._skip_video(-15000))
-        bind(QKeySequence("Shift+Right"), lambda: self._skip_video(15000))
+        # Shift+← / →: her zaman 5 sn sarar (gezinme penceresi, kısa klip ya da videonun ucu fark etmez). Eskiden 15 sn idi;
+        # kullanıcı oku basılı tutarak hızla sarıyor, büyük adım gereksiz kaçıyordu.
+        bind(QKeySequence("Shift+Left"), lambda: self._skip_video(-5000))
+        bind(QKeySequence("Shift+Right"), lambda: self._skip_video(5000))
         # Her zaman gezinir (oklar video oynarken sarar): A / D ve PageUp / PageDown
         bind(Qt.Key.Key_A, self.prev_image)
         bind(Qt.Key.Key_D, self.next_image)
@@ -2559,15 +2566,41 @@ class MainWindow(MarkupSessionMixin, EditSessionMixin, MediaActionsMixin, Favori
         - Live Photo ve iki sarma adımından (10 sn) kısa video: birkaç saniyelik klipte ±5 sn sarmak hep başa
           ya da sona atar, oklar hiçbir şey yapmıyor gibi görünür (kare kare: , / .);
         - sonuna kadar oynamış video (döngü kapalı): izleme bitti, iki ok da dosya değiştirir. Sona doğru
-          sarmak için Shift+← / → ya da zaman çubuğu (basınca video duraklatılmış olur, oklar yine sarar).
+          sarmak için Shift+← / → ya da zaman çubuğu (basınca video duraklatılmış olur, oklar yine sarar);
+        - videonun ucunda (duraklatılmış ya da oynayan; sonda → , başta ←): sarılacak yer kalmadı, ok dosya değiştirir.
+          Basılı tutulan ok bunu yapmaz (tekrar eden basış, bkz. _arrow_repeating): oku basılı tutarak sona kadar saran
+          kullanıcı sonraki videoya kayıp gitmesin; ok bırakılıp yeniden basılınca geçer.
         A / D ve PageUp / PageDown her zaman gezinir; Shift+← / → her zaman sarar.
         """
+        repeating = self._arrow_repeating(direction)
         if self._video_can_seek() and not (
             self._nav_grace or self._is_live_photo() or self._is_short_clip(step_ms)
         ):
+            if not repeating and self._at_video_edge(direction):
+                self._step_file(direction)
+                return
             self._skip_video(direction * step_ms)
             return
         self._step_file(direction)
+
+    def _arrow_repeating(self, direction: int) -> bool:
+        """Aynı ok kısa süre önce de basıldı: tuş basılı tutuluyor (otomatik tekrar ~30 ms aralıkla gelir)."""
+        now = time.monotonic()
+        last, self._last_arrow = self._last_arrow, (direction, now)
+        return last is not None and last[0] == direction and now - last[1] < ARROW_REPEAT_S
+
+    def _at_video_edge(self, direction: int) -> bool:
+        """Oynatıcı videonun ucunda: → için son VIDEO_EDGE_MS içinde, ← için ilk VIDEO_EDGE_MS içinde."""
+        try:
+            position = int(self.player.position() or 0)
+            duration = int(self.player.duration() or 0)
+        except (TypeError, ValueError, AttributeError):
+            return False
+        if duration <= 0:
+            return False
+        if direction > 0:
+            return position >= duration - VIDEO_EDGE_MS
+        return position <= VIDEO_EDGE_MS
 
     def _is_short_clip(self, step_ms: int) -> bool:
         """Süresi bilinen ve iki sarma adımından kısa video (ör. 2 sn'lik klip). Süre henüz bilinmiyorsa
@@ -5116,6 +5149,14 @@ class MainWindow(MarkupSessionMixin, EditSessionMixin, MediaActionsMixin, Favori
             event.ignore()  # kaydedilmemiş düzenleme: vazgeçildi ya da kopya kaydediliyor (bitince kapanır)
             return
         self._preload_timer.stop()  # kapanan pencere komşu fotoğrafları çözmeye başlamasın
+        # Pencere hemen kaybolsun ve ses hemen kesilsin: aşağıdaki kapatma işleri (video oynatıcının kapanması, arka plan
+        # işlerinin bitmesini bekleme) gerçek pencerede bir-iki saniye sürebiliyor, X'e basılınca pencere açık kalıyordu.
+        try:
+            if self._playing or self._opening_play:
+                self.player.pause()  # duraklatılmışsa dokunulmaz
+        except Exception:  # noqa: BLE001 — kapanışı asla bozma
+            pass
+        self.hide()
         if hasattr(self, "volume_popup"):
             self.volume_popup.hide()
         if hasattr(self, "seek_preview"):
