@@ -341,11 +341,14 @@ class GlassWindowTest(unittest.TestCase):
             self.assertTrue(dlg.chk_glass.isChecked())
             self.assertEqual(dlg.chk_glass.text(), w.t("glass_look"))
             dlg.show()
+            dlg._switch_tab(dlg.PAGE_APPEARANCE)
             _pump(30)
-            # tema kutusunun yanında (sayfa uzamaz: Oynatma açıklaması sığmaya devam eder)
+            # 1.3: Görünüm sayfasında tema satırının hemen altındaki satır, açıklamasıyla (aynı kartta)
             chk, combo = dlg.chk_glass, dlg.combo_theme
-            self.assertLessEqual(abs(chk.geometry().center().y() - combo.geometry().center().y()), 4)
-            self.assertGreater(chk.geometry().left(), combo.geometry().right())
+            top = lambda wdg: wdg.mapTo(dlg, wdg.rect().topLeft()).y()  # noqa: E731
+            self.assertGreater(top(chk), top(combo) + combo.height())
+            self.assertIs(chk.parentWidget().parentWidget(), combo.parentWidget().parentWidget(), "aynı kart")
+            self.assertEqual(chk.parentWidget().lbl_sub.text(), w.t("glass_look_desc"))
             dlg.chk_glass.setChecked(False)
             self.assertFalse(w.glass_look())
             self.assertFalse(w.settings.value("glass_look", True, type=bool))

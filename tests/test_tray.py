@@ -641,7 +641,7 @@ class RealWindowTest(_Base):
             win.retranslate_ui()
             dlg = SettingsDialog(win)
             self.addCleanup(dlg.deleteLater)
-            for tab in (0, 1, 2):
+            for tab in range(dlg.stack.count()):
                 dlg._switch_tab(tab)
                 for widget in dlg.findChildren(QWidget):
                     texts = []

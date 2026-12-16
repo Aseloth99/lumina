@@ -483,6 +483,35 @@ class FileOpsTest(unittest.TestCase):
         self.assertEqual(self.heic.read_bytes(), b"yeni")
         self.assertTrue((self.dst / "IMG_1.HEIC").exists(), "yeri dolu olan dosya hedefte kalır")
 
+    def test_unlink_waits_for_a_reader_that_holds_the_file(self) -> None:
+        import threading
+
+        with open(self.heic, "rb") as fh:  # Windows: açık dosya silinemez (paylaşım ihlali)
+            threading.Timer(0.15, fh.close).start()
+            fileops.unlink_with_retry(self.heic)
+        self.assertFalse(self.heic.exists())
+
+    def test_unlink_gives_up_on_a_lasting_lock(self) -> None:
+        from unittest import mock
+
+        with mock.patch.object(fileops.time, "sleep") as sleep, mock.patch.object(
+            pathlib.Path, "unlink", side_effect=PermissionError(13, "kilitli")
+        ):
+            with self.assertRaises(PermissionError):
+                fileops.unlink_with_retry(self.heic)
+        self.assertEqual(sleep.call_count, fileops.SHARING_RETRIES - 1)
+        self.assertTrue(self.heic.exists())
+
+    def test_rename_waits_for_a_reader_that_holds_the_file(self) -> None:
+        import threading
+
+        dest = self.heic.with_name("yeni.HEIC")
+        with open(self.heic, "rb") as fh:
+            threading.Timer(0.15, fh.close).start()
+            fileops.rename_with_retry(self.heic, dest)
+        self.assertTrue(dest.exists())
+        self.assertFalse(self.heic.exists())
+
 
 class OutputSuffixTest(unittest.TestCase):
     def test_suffix_rules(self) -> None:

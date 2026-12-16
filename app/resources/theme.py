@@ -1045,6 +1045,22 @@ def dialog_stylesheet(theme: str, accent: str | None = None) -> str:
         QLabel#card_title {{ color: {p['text']}; font-size: 13px; font-weight: 700; }}
         QLabel#card_subtitle {{ color: {p['text_muted']}; font-size: 12px; }}
         QLabel#hint_label {{ color: {p['text_muted']}; font-size: 12px; }}
+        /* Ayarlar 1.3: grup başlığı, satır başlığı, satırlar arası çizgi, tuş kapakları */
+        QLabel#group_caption {{ color: {p['text']}; font-size: 13px; font-weight: 600; padding-left: 2px; }}
+        QLabel#row_title {{ color: {p['text']}; font-size: 13px; font-weight: 600; }}
+        QFrame#row_divider {{ background-color: {edge}; border: none; }}
+        QLabel#keycap {{
+            color: {p['text']};
+            background-color: {p['sunken']};
+            border: 1px solid {edge};
+            border-bottom: 2px solid {edge};
+            border-radius: 5px;
+            padding: 0px 6px;
+            font-size: 12px;
+            font-weight: 600;
+        }}
+        QLabel#about_version {{ color: {p['text_muted']}; font-size: 13px; font-weight: 500; }}
+        QLabel#feature_text {{ color: {p['text']}; font-size: 13px; }}
         QComboBox#card_control {{
             background-color: {p['sunken']};
             border: 1px solid {edge};

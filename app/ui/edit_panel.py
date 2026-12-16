@@ -430,6 +430,7 @@ class EditPanel(QFrame):
     auto_requested = pyqtSignal()
     before_held = pyqtSignal(bool)
     crop_requested = pyqtSignal()
+    markup_requested = pyqtSignal()  # İşaretle: panel kapanır, işaretleme özgün dosyada açılır
     rotate_requested = pyqtSignal(int)  # saat yönünde derece (+90 / -90)
     save_copy_requested = pyqtSignal()
     overwrite_requested = pyqtSignal()
@@ -525,6 +526,10 @@ class EditPanel(QFrame):
                 self.btn_crop = self._text_button()
                 self.btn_crop.clicked.connect(self.crop_requested)
                 geo.addWidget(self.btn_crop, 1)
+                self.btn_markup = self._text_button()
+                self.btn_markup.setObjectName("editMarkup")
+                self.btn_markup.clicked.connect(self.markup_requested)
+                geo.addWidget(self.btn_markup, 1)
                 self.btn_rot_left = self._icon_button()
                 self.btn_rot_left.clicked.connect(self._emit_rotate_left)
                 geo.addWidget(self.btn_rot_left, 0)
@@ -564,7 +569,7 @@ class EditPanel(QFrame):
         # Tab sırası: üstten alta, soldan sağa (bkz. `_PanelButton` klavye kuralı).
         self._focus_order: list[QWidget] = [
             self.btn_auto, self.btn_before, *(self.rows[key].slider for key, *_ in FIELDS),
-            self.btn_crop, self.btn_rot_left, self.btn_rot_right,
+            self.btn_crop, self.btn_markup, self.btn_rot_left, self.btn_rot_right,
             self.btn_save_copy, self.btn_overwrite, self.btn_reset, self.btn_close,
         ]
         for first, second in zip(self._focus_order, self._focus_order[1:]):
@@ -672,6 +677,7 @@ class EditPanel(QFrame):
         self.btn_auto.setEnabled(idle)
         self.btn_before.setEnabled(idle)
         self.btn_crop.setEnabled(idle and not s["crop"])
+        self.btn_markup.setEnabled(idle and not s["crop"])
         self.btn_rot_left.setEnabled(idle and not s["crop"])
         self.btn_rot_right.setEnabled(idle and not s["crop"])
         for row in self.rows.values():
@@ -721,6 +727,8 @@ class EditPanel(QFrame):
         self.btn_before.setText(g("before", "Before"))
         self.btn_before.setToolTip(g("before_tip", ""))
         self.btn_crop.setText(g("crop", "Crop"))
+        self.btn_markup.setText(g("markup", "Markup"))
+        self.btn_markup.setToolTip(g("markup_tip", ""))
         self.btn_rot_left.setToolTip(g("rot_left", ""))
         self.btn_rot_right.setToolTip(g("rot_right", ""))
         self.btn_rot_left.setAccessibleName(g("rot_left", ""))

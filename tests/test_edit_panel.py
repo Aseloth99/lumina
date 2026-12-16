@@ -1719,10 +1719,10 @@ class EditSessionTest(unittest.TestCase):
         panel = w.edit_panel
         sliders = [panel.rows[key].slider for key in (
             "exposure", "contrast", "highlights", "shadows", "saturation", "temperature", "sharpness", "straighten")]
-        geometry = [panel.btn_crop, panel.btn_rot_left, panel.btn_rot_right]
+        geometry = [panel.btn_crop, panel.btn_markup, panel.btn_rot_left, panel.btn_rot_right]
         # Değişiklik yokken kaydetme düğmeleri kapalıdır: atlanır.
         w.canvas.setFocus()
-        seen = [self._tab() for _ in range(16)]
+        seen = [self._tab() for _ in range(17)]
         self.assertEqual(seen, [panel.btn_auto, panel.btn_before, *sliders, *geometry, panel.btn_close, w.canvas,
                                 panel.btn_auto], "Tab: üstten alta, sonunda tuvale döner ve yeniden girer")
         # Değişiklik varken eylem satırı da sıradadır.

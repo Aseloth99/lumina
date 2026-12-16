@@ -3,7 +3,33 @@
 from __future__ import annotations
 
 import shutil
+import time
 from pathlib import Path
+
+SHARING_RETRIES = 8
+SHARING_RETRY_DELAY = 0.06  # sn; toplam ~0,5 sn
+
+
+def _with_retry(action):
+    """Windows'ta dosya o an başka bir okuyucu tarafından açıksa (PermissionError: paylaşım ihlali) kısa aralıklarla
+    yeniden dener. Lumina dosyayı kendisi de okur (film şeridi küçük resmi, klasör taraması çekim tarihini, Ayrıntılar
+    EXIF'i okurken); antivirüs de okur. Okuma milisaniyeler sürer: açar açmaz silmek ya da yeniden adlandırmak
+    "yapılamadı" demek yerine bekler (bkz. image_edit.replace_with_retry)."""
+    for attempt in range(SHARING_RETRIES):
+        try:
+            return action()
+        except PermissionError:
+            if attempt == SHARING_RETRIES - 1:
+                raise
+            time.sleep(SHARING_RETRY_DELAY)
+
+
+def unlink_with_retry(path: Path) -> None:
+    _with_retry(path.unlink)
+
+
+def rename_with_retry(src: Path, dst: Path) -> None:
+    _with_retry(lambda: src.rename(dst))
 
 
 def group_destinations(dest_dir: Path, sources: list[Path]) -> list[Path]:

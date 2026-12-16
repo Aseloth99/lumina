@@ -23,6 +23,17 @@ LOCALES = {
         "gallery": "Galeri",
         "gallery_close": "Galeriyi Kapat",
         "gallery_open": "Aç",
+        "fav_add": "Favorilere Ekle",
+        "fav_remove": "Favorilerden Çıkar",
+        "favorite": "Favori",
+        "favorites_only": "Yalnızca Favoriler",
+        "fav_added": "Favorilere eklendi",
+        "fav_removed": "Favorilerden çıkarıldı",
+        "fav_save_fail": "Favoriler kaydedilemedi",
+        "fav_filter_on": "Yalnızca favoriler gösteriliyor ({})",
+        "fav_none_here": "Bu klasörde favori yok",
+        "fav_none_sub": "Tüm dosyalara dönün; bir dosyayı favorilere eklemek için F tuşuna basın ya da alttaki yıldıza tıklayın.",
+        "fav_show_all": "Tümünü Göster",
         "language": "Dil",
         "theme": "Tema",
         "dark": "Koyu",
@@ -304,10 +315,11 @@ LOCALES = {
         "auto_update_check": "Güncellemeleri Otomatik Kontrol Et",
         "sys_integration": "Sistem Entegrasyonu",
         "about_features": (
-            "• Apple Live Photo & Google Motion Photo tam desteği\n"
-            "• Donanım Hızlandırmalı Akıcı Video Oynatıcı (Direct3D11)\n"
+            "• Apple Live Photo ve Google Motion Photo desteği\n"
+            "• Donanım hızlandırmalı akıcı video oynatma (Direct3D11)\n"
             "• RAW, HEIC, AVIF, JPEG XL (JXL), WebP, PNG, JPG\n"
-            "• Kimlik Tabanlı Akıllı Canlı Fotoğraf Birleştirme"
+            "• Düzenleme, işaretleme ve dışa aktarma\n"
+            "• Favoriler ve Canlı Fotoğraf eşleştirme"
         ),
         "ok": "Tamam",
         "filter_all_files": "Tüm Dosyalar (*.*)",
@@ -329,28 +341,32 @@ LOCALES = {
         "settings_lang_desc": "Uygulama dilini değiştirin.",
         "settings_theme_desc": "Arayüz temasını belirleyin.",
         "glass_look": "Cam Görünümü",
-        "glass_look_desc": (
-            "Araç çubukları, kontrol çubuğu ve ayrıntı paneli arkalarındaki fotoğrafı buzlu cam gibi gösterir. "
-            "Kapalıyken düz görünüm."
-        ),
-        "settings_autoplay_desc": (
-            "Oklarla gezinirken gelen videoda ilk 3 saniye, video bitince ve 10 saniyeden kısa videolarda ← / → dosya "
-            "değiştirir, arada sarar. "
-            "Shift+← / → her zaman sarar, A / D her zaman geçer."
-        ),
+        "glass_look_desc": "Araç çubukları ve paneller arkadaki fotoğrafı buzlu cam gibi gösterir.",
+        "settings_autoplay_desc": "Gezinirken gelen Canlı Fotoğraf ve videolar kendiliğinden oynar.",
+        "tab_appearance": "Görünüm",
+        "settings_keys_title": "Videoda Ok Tuşları",
+        "settings_key_arrows": "5 saniye sarar. İlk 3 saniyede, video bitince ve 10 saniyeden kısa videolarda dosya değiştirir.",
+        "settings_key_shift": "Her zaman sarar.",
+        "settings_key_ad": "Her zaman dosya değiştirir.",
+        "default_app_row": "Varsayılan Görüntüleyici",
+        "default_apps_open": "Ayarları Aç",
+        "shell_row": "'Birlikte Aç' Listesi",
+        "shell_add": "Ekle",
+        "shell_remove": "Kaldır",
+        "merge_note": "Yalnızca videoların adı değişir, hiçbir dosya silinmez.",
+        "about_highlights": "Öne Çıkanlar",
         "settings_default_apps_desc": "Lumina'yı varsayılan fotoğraf ve video görüntüleyici yapın.",
-        "settings_shell_desc": "Lumina'yı 'Birlikte Aç' listesine ekleyin: görsel ve video dosyalarına sağ tıklayınca Birlikte Aç içinde görünür.",
+        "settings_shell_desc": "Fotoğraf ve videolara sağ tıklayınca Birlikte Aç altında Lumina da görünür.",
         "settings_audio_desc": "Video ve Canlı Fotoğraf seslerinin çalınacağı çıkış aygıtını seçin.",
-        "merge_section_title": "Kimlik Tabanlı Eşleştirme (Apple & Google Content ID)",
+        "merge_section_title": "Canlı Fotoğrafları Eşleştir",
         "merge_section_desc": (
-            "Aynı klasörde bulunan fakat adları eşleşmeyen Live Photo (fotoğraf ve video) çiftlerini "
-            "benzersiz ContentIdentifier GUID kimliği üzerinden bulur ve videoyu fotoğrafın adıyla "
-            "güvenle eşleştirip birleştirir."
+            "Telefondan aktarılırken fotoğrafıyla videosunun adı farklı kalan Canlı Fotoğrafları, içlerindeki ortak "
+            "kimlikten bulur ve videoyu fotoğrafla aynı ada getirir. Böylece Lumina onları yine Canlı Fotoğraf olarak oynatır."
         ),
         "merge_target_folder": "Hedef Klasör",
         "merge_current_folder": "Mevcut Klasör",
         "merge_browse_folder": "Klasör Seç…",
-        "merge_btn_start": "Kimlik Üzerinden Birleştirmeyi Başlat",
+        "merge_btn_start": "Eşleştirmeyi Başlat",
         "merge_running": "Klasör taranıyor ve eşleştiriliyor…",
         "merge_result_title": "Birleştirme Sonucu",
         "merge_result_summary": "Taranan Dosya: {}\nFotoğraf: {}\nVideo: {}\nZaten Eşleşmiş: {}\nYeni Birleştirilen: {}",
@@ -444,6 +460,43 @@ LOCALES = {
         "export_err_format": "Bilinmeyen dışa aktarma biçimi: {}",
         "edit_err_format": "{} biçiminde kaydetme desteklenmiyor.",
         "export_filter": "{} Resim (*{})",
+        # İşaretle: fotoğrafın üstüne çizim, metin ve bulanıklaştırma
+        "markup": "İşaretle",
+        "markup_tip": "Fotoğrafın üstüne çizin, yazın ya da bir bölgeyi gizleyin",
+        "markup_tools": "İşaretleme araçları",
+        "markup_pen": "Kalem",
+        "markup_highlighter": "Fosforlu Kalem",
+        "markup_arrow": "Ok",
+        "markup_rect": "Dikdörtgen",
+        "markup_ellipse": "Elips",
+        "markup_text": "Metin",
+        "markup_blur": "Bulanıklaştır",
+        "markup_color_red": "Kırmızı",
+        "markup_color_orange": "Turuncu",
+        "markup_color_yellow": "Sarı",
+        "markup_color_green": "Yeşil",
+        "markup_color_blue": "Mavi",
+        "markup_color_purple": "Mor",
+        "markup_color_white": "Beyaz",
+        "markup_color_black": "Siyah",
+        "markup_size": "Boyut",
+        "markup_size_1": "Küçük",
+        "markup_size_2": "Orta",
+        "markup_size_3": "Büyük",
+        "markup_size_4": "Çok Büyük",
+        "markup_redo": "Yinele",
+        "markup_clear": "Tümünü Temizle",
+        "markup_copy": "Panoya Kopyala",
+        "markup_save": "Kaydet",
+        "markup_save_tip": "Kopya olarak kaydeder; özgün dosya değişmez",
+        "markup_cancel": "İptal",
+        "markup_text_placeholder": "Yazın",
+        "markup_unsaved_text": "İşaretlemeler kaydedilmedi.",
+        "markup_copy_fail": "Görüntü panoya kopyalanamadı:\n{}",
+        "markup_source_changed": (
+            "Fotoğraf siz işaretlerken başka bir programda değişti. İşaretler yanlış yere düşebileceği için işlem "
+            "yapılmadı; İşaretle'yi kapatıp yeniden açın."
+        ),
     },
     "en": {
         "title": "Lumina",
@@ -462,6 +515,17 @@ LOCALES = {
         "gallery": "Gallery",
         "gallery_close": "Close Gallery",
         "gallery_open": "Open",
+        "fav_add": "Add to Favorites",
+        "fav_remove": "Remove from Favorites",
+        "favorite": "Favorite",
+        "favorites_only": "Favorites Only",
+        "fav_added": "Added to favorites",
+        "fav_removed": "Removed from favorites",
+        "fav_save_fail": "Could not save favorites",
+        "fav_filter_on": "Showing favorites only ({})",
+        "fav_none_here": "No favorites in this folder",
+        "fav_none_sub": "Go back to all files, then press F or click the star in the bottom bar to add a favorite.",
+        "fav_show_all": "Show All",
         "language": "Language",
         "theme": "Theme",
         "dark": "Dark",
@@ -746,10 +810,11 @@ LOCALES = {
         "auto_update_check": "Check for Updates Automatically",
         "sys_integration": "System Integration",
         "about_features": (
-            "• Full Apple Live Photo & Google Motion Photo support\n"
-            "• Hardware Accelerated Smooth Video Player (Direct3D11)\n"
+            "• Apple Live Photo and Google Motion Photo support\n"
+            "• Smooth hardware-accelerated video playback (Direct3D11)\n"
             "• RAW, HEIC, AVIF, JPEG XL (JXL), WebP, PNG, JPG\n"
-            "• Smart Identity-based Live Photo Pairing"
+            "• Editing, markup and export\n"
+            "• Favorites and Live Photo matching"
         ),
         "ok": "OK",
         "filter_all_files": "All Files (*.*)",
@@ -771,26 +836,32 @@ LOCALES = {
         "settings_lang_desc": "Change application language.",
         "settings_theme_desc": "Choose interface theme.",
         "glass_look": "Glass Look",
-        "glass_look_desc": (
-            "Toolbars, the control bar and the details panel show the photo behind them like frosted glass. "
-            "Off: the flat look."
-        ),
-        "settings_autoplay_desc": (
-            "While browsing with the arrows, ← / → change files in the first 3 seconds of a video, after it ends and "
-            "in videos shorter than 10 seconds, and seek in between. Shift+← / → always seek; A / D always move."
-        ),
+        "glass_look_desc": "Toolbars and panels show the photo behind them like frosted glass.",
+        "settings_autoplay_desc": "Live Photos and videos start playing as you browse to them.",
+        "tab_appearance": "Appearance",
+        "settings_keys_title": "Arrow Keys in Videos",
+        "settings_key_arrows": "Seek 5 seconds. In the first 3 seconds, at the end and in videos under 10 seconds they change the file.",
+        "settings_key_shift": "Always seek.",
+        "settings_key_ad": "Always change the file.",
+        "default_app_row": "Default Viewer",
+        "default_apps_open": "Open Settings",
+        "shell_row": "'Open With' List",
+        "shell_add": "Add",
+        "shell_remove": "Remove",
+        "merge_note": "Only video names change; nothing is deleted.",
+        "about_highlights": "Highlights",
         "settings_default_apps_desc": "Make Lumina your default photo and video viewer.",
-        "settings_shell_desc": "Add Lumina to the 'Open With' list: it appears under Open With when you right-click an image or video.",
+        "settings_shell_desc": "Lumina shows up under Open With when you right-click a photo or video.",
         "settings_audio_desc": "Select audio output device for video & Live Photo playback.",
-        "merge_section_title": "Identity Matching (Apple & Google Content ID)",
+        "merge_section_title": "Match Live Photos",
         "merge_section_desc": (
-            "Finds photo and video pairs in the same folder sharing the same "
-            "ContentIdentifier GUID and safely renames mismatched videos to match the still image."
+            "Finds Live Photos whose photo and video ended up with different names when copied from a phone, using the "
+            "ID stored in both, and renames the video to match the photo so Lumina plays them as Live Photos again."
         ),
         "merge_target_folder": "Target Folder",
         "merge_current_folder": "Current Folder",
         "merge_browse_folder": "Browse…",
-        "merge_btn_start": "Start Merging by Identity",
+        "merge_btn_start": "Start Matching",
         "merge_running": "Scanning and pairing files…",
         "merge_result_title": "Merge Result",
         "merge_result_summary": "Scanned: {}\nPhotos: {}\nVideos: {}\nAlready Paired: {}\nNewly Merged: {}",
@@ -884,6 +955,43 @@ LOCALES = {
         "export_err_format": "Unknown export format: {}",
         "edit_err_format": "Saving as {} is not supported.",
         "export_filter": "{} Image (*{})",
+        # Markup: drawing, text and blur on top of the photo
+        "markup": "Markup",
+        "markup_tip": "Draw, write or hide part of the photo",
+        "markup_tools": "Markup tools",
+        "markup_pen": "Pen",
+        "markup_highlighter": "Highlighter",
+        "markup_arrow": "Arrow",
+        "markup_rect": "Rectangle",
+        "markup_ellipse": "Ellipse",
+        "markup_text": "Text",
+        "markup_blur": "Blur",
+        "markup_color_red": "Red",
+        "markup_color_orange": "Orange",
+        "markup_color_yellow": "Yellow",
+        "markup_color_green": "Green",
+        "markup_color_blue": "Blue",
+        "markup_color_purple": "Purple",
+        "markup_color_white": "White",
+        "markup_color_black": "Black",
+        "markup_size": "Size",
+        "markup_size_1": "Small",
+        "markup_size_2": "Medium",
+        "markup_size_3": "Large",
+        "markup_size_4": "Extra Large",
+        "markup_redo": "Redo",
+        "markup_clear": "Clear All",
+        "markup_copy": "Copy to Clipboard",
+        "markup_save": "Save",
+        "markup_save_tip": "Saves a copy; the original file is not changed",
+        "markup_cancel": "Cancel",
+        "markup_text_placeholder": "Type here",
+        "markup_unsaved_text": "The markup has not been saved.",
+        "markup_copy_fail": "Could not copy the image to the clipboard:\n{}",
+        "markup_source_changed": (
+            "The photo was changed by another program while you were marking it up. Because the marks could land in "
+            "the wrong place, nothing was done; close Markup and open it again."
+        ),
     },
 }
 

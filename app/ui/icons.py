@@ -283,6 +283,180 @@ def edit_icon(color: QColor | None = None) -> QIcon:
     return _hidpi_icon(draw)
 
 
+# ---- İşaretle (markup): giriş simgesi ve araç çubuğunun çizgi simgeleri (kırp / düzenle ile aynı 2,2 kalem) ----
+def _pencil_path(tip_x: float = 7.5, tip_y: float = 24.5) -> QPainterPath:
+    """Çapraz kurşun kalem gövdesi (uç sol altta)."""
+    path = QPainterPath()
+    path.moveTo(tip_x, tip_y)
+    path.lineTo(tip_x + 1.3, tip_y - 5.0)
+    path.lineTo(tip_x + 14.5, tip_y - 18.2)
+    path.quadTo(tip_x + 16.2, tip_y - 19.9, tip_x + 17.9, tip_y - 18.2)
+    path.lineTo(tip_x + 18.7, tip_y - 17.4)
+    path.quadTo(tip_x + 20.4, tip_y - 15.7, tip_x + 18.7, tip_y - 14.0)
+    path.lineTo(tip_x + 5.5, tip_y - 0.8)
+    path.closeSubpath()
+    return path
+
+
+def _draw_pencil(p: QPainter, color: QColor, width: float = 2.2, tip=(7.5, 24.5)) -> None:
+    p.setPen(_pen(color, width))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawPath(_pencil_path(*tip))
+    p.drawLine(QPointF(tip[0] + 11.6, tip[1] - 15.3), QPointF(tip[0] + 15.8, tip[1] - 11.1))  # silgi sınırı
+
+
+def markup_icon(color: QColor | None = None) -> QIcon:
+    """İşaretle: kurşun kalem ve altında serbest çizgi."""
+    color = color or QColor("#e0e0e0")
+
+    def draw(p: QPainter) -> None:
+        _draw_pencil(p, color, 2.2, (6.0, 22.0))
+        wave = QPainterPath(QPointF(13.5, 26.5))
+        wave.cubicTo(QPointF(17.0, 23.0), QPointF(19.5, 29.0), QPointF(23.0, 26.0))
+        wave.quadTo(QPointF(24.8, 24.6), QPointF(26.5, 25.2))
+        p.drawPath(wave)
+
+    return _hidpi_icon(draw)
+
+
+def _tool_pen(p: QPainter, color: QColor) -> None:
+    _draw_pencil(p, color, 2.2, (7.0, 25.0))
+
+
+def _tool_highlighter(p: QPainter, color: QColor) -> None:
+    """Fosforlu kalem: eğik keçeli uç ve altında yarı saydam kalın iz."""
+    band = QColor(color)
+    band.setAlphaF(0.45)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QBrush(band))
+    p.drawRoundedRect(QRectF(5.0, 23.0, 22.0, 5.0), 1.5, 1.5)
+    body = QPainterPath()
+    body.moveTo(9.0, 19.0)
+    body.lineTo(19.5, 5.5)
+    body.lineTo(26.0, 10.5)
+    body.lineTo(15.5, 24.0)
+    body.closeSubpath()
+    p.setPen(_pen(color, 2.0))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawPath(body)
+    p.drawLine(QPointF(12.0, 15.2), QPointF(18.5, 20.2))  # kapak sınırı
+    tip = QPolygonF([QPointF(9.0, 19.0), QPointF(15.5, 24.0), QPointF(8.0, 24.5)])
+    p.setBrush(QBrush(color))
+    p.drawPolygon(tip)
+
+
+def _tool_arrow(p: QPainter, color: QColor) -> None:
+    p.setPen(_pen(color, 2.2))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawLine(QPointF(7.0, 25.0), QPointF(21.0, 11.0))
+    p.setPen(_pen(color, 1.4))
+    p.setBrush(QBrush(color))
+    p.drawPolygon(QPolygonF([QPointF(25.5, 6.5), QPointF(23.8, 16.6), QPointF(15.4, 8.2)]))
+
+
+def _tool_rect(p: QPainter, color: QColor) -> None:
+    p.setPen(_pen(color, 2.2))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawRoundedRect(QRectF(6.0, 8.5, 20.0, 15.0), 1.6, 1.6)
+
+
+def _tool_ellipse(p: QPainter, color: QColor) -> None:
+    p.setPen(_pen(color, 2.2))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawEllipse(QRectF(5.5, 8.0, 21.0, 16.0))
+
+
+def _tool_text(p: QPainter, color: QColor) -> None:
+    p.setPen(_pen(color, 2.2))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawLine(QPointF(8.0, 8.5), QPointF(24.0, 8.5))
+    p.drawLine(QPointF(8.0, 8.5), QPointF(8.0, 11.0))
+    p.drawLine(QPointF(24.0, 8.5), QPointF(24.0, 11.0))
+    p.drawLine(QPointF(16.0, 8.5), QPointF(16.0, 24.5))
+    p.drawLine(QPointF(12.8, 24.5), QPointF(19.2, 24.5))
+
+
+def _tool_blur(p: QPainter, color: QColor) -> None:
+    """Bulanıklaştır (pikselleştirme): dolulukları değişen 3×3 kare."""
+    p.setPen(Qt.PenStyle.NoPen)
+    levels = ((1.0, 0.35, 0.75), (0.35, 0.85, 0.35), (0.75, 0.35, 1.0))
+    for row, alphas in enumerate(levels):
+        for col, alpha in enumerate(alphas):
+            c = QColor(color)
+            c.setAlphaF(alpha)
+            p.setBrush(QBrush(c))
+            p.drawRoundedRect(QRectF(6.0 + col * 7.0, 6.0 + row * 7.0, 6.0, 6.0), 1.2, 1.2)
+
+
+def _tool_undo(p: QPainter, color: QColor, mirror: bool = False) -> None:
+    if mirror:
+        p.translate(32.0, 0.0)
+        p.scale(-1.0, 1.0)
+    p.setPen(_pen(color, 2.2))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    path = QPainterPath(QPointF(9.0, 13.0))
+    path.lineTo(19.0, 13.0)
+    path.cubicTo(QPointF(23.8, 13.0), QPointF(26.0, 16.0), QPointF(26.0, 19.0))
+    path.cubicTo(QPointF(26.0, 22.2), QPointF(23.8, 25.0), QPointF(19.0, 25.0))
+    path.lineTo(13.0, 25.0)
+    p.drawPath(path)
+    p.drawLine(QPointF(9.0, 13.0), QPointF(13.5, 8.5))
+    p.drawLine(QPointF(9.0, 13.0), QPointF(13.5, 17.5))
+
+
+def _tool_clear(p: QPainter, color: QColor) -> None:
+    """Tümünü temizle: silgi ve taban çizgisi."""
+    p.setPen(_pen(color, 2.2))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    body = QPainterPath()
+    body.moveTo(12.5, 25.5)
+    body.lineTo(6.5, 19.5)
+    body.lineTo(18.0, 8.0)
+    body.lineTo(25.5, 15.5)
+    body.lineTo(15.5, 25.5)
+    body.closeSubpath()
+    p.drawPath(body)
+    p.drawLine(QPointF(11.5, 14.0), QPointF(19.5, 22.0))
+    p.drawLine(QPointF(15.5, 25.5), QPointF(26.5, 25.5))
+
+
+def _tool_copy(p: QPainter, color: QColor) -> None:
+    p.setPen(_pen(color, 2.0))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawRoundedRect(QRectF(12.5, 5.5, 13.0, 15.5), 2.2, 2.2)
+    p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Clear)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QBrush(QColor(0, 0, 0)))
+    p.drawRoundedRect(QRectF(4.8, 8.8, 16.4, 19.4), 3.2, 3.2)
+    p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+    p.setPen(_pen(color, 2.0))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawRoundedRect(QRectF(6.5, 10.5, 13.0, 15.5), 2.2, 2.2)
+
+
+_MARKUP_TOOL_DRAWERS = {
+    "pen": _tool_pen,
+    "highlighter": _tool_highlighter,
+    "arrow": _tool_arrow,
+    "rect": _tool_rect,
+    "ellipse": _tool_ellipse,
+    "text": _tool_text,
+    "blur": _tool_blur,
+    "undo": _tool_undo,
+    "redo": lambda p, c: _tool_undo(p, c, mirror=True),
+    "clear": _tool_clear,
+    "copy": _tool_copy,
+}
+MARKUP_TOOL_ICON_NAMES = frozenset(_MARKUP_TOOL_DRAWERS)
+
+
+def markup_tool_icon(name: str, color: QColor | None = None) -> QIcon:
+    """İşaretle araç çubuğunun çizgi simgeleri (`MARKUP_TOOL_ICON_NAMES`)."""
+    color = color or QColor("#e0e0e0")
+    drawer = _MARKUP_TOOL_DRAWERS[name]
+    return _hidpi_icon(lambda p: drawer(p, color))
+
+
 def fullscreen_icon(color: QColor | None = None) -> QIcon:
     color = color or QColor("#e0e0e0")
     pix, p = _pixmap()
@@ -607,6 +781,34 @@ def gallery_icon(color: QColor | None = None) -> QIcon:
     return _hidpi_icon(draw)
 
 
+def star_path(cx: float = 16.0, cy: float = 16.8, outer: float = 11.2, inner_ratio: float = 0.48) -> QPainterPath:
+    """Beş köşeli yıldız (32'lik ızgara). Görsel merkezi geometrik merkezinden aşağıda olduğu için `cy` biraz aşağıda;
+    yuvarlak birleşimli kalemle çizilince köşeler yumuşar (diğer araç simgeleriyle aynı dil)."""
+    path = QPainterPath()
+    for i in range(10):
+        r = outer if i % 2 == 0 else outer * inner_ratio
+        angle = -pi / 2 + i * pi / 5
+        point = QPointF(cx + r * cos(angle), cy + r * sin(angle))
+        if i == 0:
+            path.moveTo(point)
+        else:
+            path.lineTo(point)
+    path.closeSubpath()
+    return path
+
+
+def favorite_icon(on: bool = False, color: QColor | None = None) -> QIcon:
+    """Alt çubuk: favori yıldızı. Favori değilken çizgi (araç rengi), favoriyken dolu (vurgu rengi)."""
+    color = color or QColor("#e0e0e0")
+
+    def draw(p: QPainter) -> None:
+        p.setPen(_pen(color, 1.6 if on else 1.9))
+        p.setBrush(QBrush(color) if on else Qt.BrushStyle.NoBrush)
+        p.drawPath(star_path())
+
+    return _hidpi_icon(draw)
+
+
 def shell_icon(color: QColor | None = None) -> QIcon:
     color = color or QColor("#e0e0e0")
     pix, p = _pixmap()
@@ -880,6 +1082,32 @@ def _draw_autoplay(p: QPainter) -> None:
     p.drawPolygon(QPolygonF([QPointF(13.2, 10.5), QPointF(22, 16), QPointF(13.2, 21.5)]))
 
 
+def _draw_favorite(p: QPainter, filled: bool = True) -> None:
+    color = _c("amber")
+    p.setPen(_pen(color, 1.6 if filled else 1.9))
+    p.setBrush(QBrush(color) if filled else Qt.BrushStyle.NoBrush)
+    p.drawPath(star_path())
+
+
+def _draw_favorites_only(p: QPainter) -> None:
+    """Yalnızca Favoriler: süzgeç (huni) ve küçük dolu yıldız."""
+    funnel = QPainterPath()
+    funnel.moveTo(4.5, 7.5)
+    funnel.lineTo(19.5, 7.5)
+    funnel.lineTo(14.0, 14.5)
+    funnel.lineTo(14.0, 22.5)
+    funnel.lineTo(10.0, 25.0)
+    funnel.lineTo(10.0, 14.5)
+    funnel.closeSubpath()
+    p.setPen(_pen(_c("sky"), 1.9))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawPath(funnel)
+    color = _c("amber")
+    p.setPen(_pen(color, 1.2))
+    p.setBrush(QBrush(color))
+    p.drawPath(star_path(22.6, 20.4, 7.0))
+
+
 def _draw_info(p: QPainter) -> None:
     _draw_badge(p, "blue")
     p.setBrush(QBrush(QColor("#ffffff")))
@@ -1045,6 +1273,20 @@ def _draw_edit(p: QPainter) -> None:
         p.drawEllipse(QPointF(knob, y), 3.2, 3.2)
 
 
+def _draw_markup(p: QPainter) -> None:
+    """İşaretle: turuncu kurşun kalem, kırmızı serbest çizgi."""
+    p.setPen(_pen(_c("orange"), 2.2))
+    p.setBrush(QBrush(QColor("#ffffff")))
+    p.drawPath(_pencil_path(6.0, 22.0))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawLine(QPointF(17.6, 6.7), QPointF(21.8, 10.9))
+    p.setPen(_pen(_c("red"), 2.4))
+    wave = QPainterPath(QPointF(13.5, 26.5))
+    wave.cubicTo(QPointF(17.0, 23.0), QPointF(19.5, 29.0), QPointF(23.0, 26.0))
+    wave.quadTo(QPointF(24.8, 24.6), QPointF(26.5, 25.2))
+    p.drawPath(wave)
+
+
 def _draw_export(p: QPainter) -> None:
     """Dışa aktar: tepsiden yukarı çıkan ok."""
     p.setBrush(Qt.BrushStyle.NoBrush)
@@ -1171,6 +1413,7 @@ _MENU_DRAWERS = {
     "copy_to": lambda p: _draw_folder_badge(p, plus=True),
     "crop": _draw_crop,
     "edit": _draw_edit,
+    "markup": _draw_markup,
     "export": _draw_export,
     "wallpaper": _draw_wallpaper,
     "open_with": _draw_open_with,
@@ -1199,6 +1442,9 @@ _MENU_DRAWERS = {
     "print": _draw_print,
     "trash": _draw_trash,
     "trash_forever": lambda p: _draw_trash(p, cross=True),
+    "favorite": _draw_favorite,
+    "favorite_outline": lambda p: _draw_favorite(p, filled=False),
+    "favorites_only": _draw_favorites_only,
 }
 
 # Var olan çizgi simgeleri: menüde tek renkle yeterince belirgin olanlar.

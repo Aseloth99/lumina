@@ -146,6 +146,15 @@ class DetailsPanel(QFrame):
         self.title.setStyleSheet("font-size: 16px; font-weight: 600;")
         header.addWidget(self.title, 1)
 
+        # Gösterilen dosya favoriyse başlığın sağında vurgu renginde yıldız (ana pencere verir: set_favorite)
+        self.fav_mark = QLabel()
+        self.fav_mark.setObjectName("detailsFavorite")
+        self.fav_mark.setFixedSize(20, 20)
+        self.fav_mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.fav_mark.setStyleSheet("background: transparent;")
+        self.fav_mark.hide()
+        header.addWidget(self.fav_mark, 0, Qt.AlignmentFlag.AlignVCenter)
+
         self.btn_close = QPushButton()
         self.btn_close.setObjectName("detailsClose")
         self.btn_close.setProperty("role", "sys")
@@ -264,6 +273,13 @@ class DetailsPanel(QFrame):
 
     def set_heading(self, text: str) -> None:
         self.title.setText(text)
+
+    def set_favorite(self, on: bool, icon=None, tip: str = "") -> None:
+        """Başlıktaki favori yıldızı: `icon` (QIcon) dolu yıldız, `tip` ipucu."""
+        if on and icon is not None:
+            self.fav_mark.setPixmap(icon.pixmap(QSize(18, 18), self.devicePixelRatioF()))
+            self.fav_mark.setToolTip(tip)
+        self.fav_mark.setVisible(bool(on and icon is not None))
 
     def set_field_labels(self, labels: dict[str, str]) -> None:
         self._labels = labels

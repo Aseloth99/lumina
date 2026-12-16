@@ -58,6 +58,7 @@ _INTERACTIVE_NAMES = {
     "dockWrap",
     "bottomDock",
     "cropOverlay",  # kırpma çerçevesi: sürükleme çerçeveyi taşır / boyutlandırır, pencereyi değil
+    "markupOverlay",  # İşaretle: sürükleme çizer, pencereyi taşımaz
 }
 
 # Ekran yapılandırması değişince (RDP ile bağlanma, çözünürlük/ölçek değişimi, monitör tak-çıkar) pencere bu kadar

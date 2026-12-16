@@ -409,11 +409,12 @@ class MediaActionsMixin:
             return
         name = done[0][1].name if done else path.name
         if move:
+            self._fav_after_move(done)  # favori kaydı dosyayla birlikte taşınır (geri alınınca geri döner)
             self._drop_from_listing([src for src, _dst in done])
             self._flash(
                 self.t("moved").format(name),
                 self.t("undo_move"),
-                lambda d=done: fileops.undo_move(d),
+                lambda d=done: self._undo_move(d),
                 msec=6000,
             )
         else:

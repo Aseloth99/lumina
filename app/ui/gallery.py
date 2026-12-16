@@ -46,6 +46,7 @@ from app.core.thumb_loader import load_thumb_pil
 from app.core.video_io import video_thumb
 from app.ui.fade import animations_enabled
 from app.ui.filmstrip import _BadgeWorker
+from app.ui.icons import star_path
 from app.ui.live_button import _fmt_ms
 
 THUMB_SIDE = 288  # saklanan kare küçük resmin kenarı (px); en büyük karo %150 ölçekte bile çok az büyütülür
@@ -406,6 +407,7 @@ class GalleryModel(QAbstractListModel):
         self._keys: list[str] = []
         self._rows: dict[str, int] | None = None
         self._live: set[str] = set()
+        self._fav: frozenset[str] = frozenset()  # favori karoların yolları (str); liste değişince de geçerli kalır
 
     def rowCount(self, parent: QModelIndex = QModelIndex()) -> int:  # noqa: N802
         return 0 if parent.isValid() else len(self._keys)
@@ -471,10 +473,22 @@ class GalleryModel(QAbstractListModel):
     def set_live(self, names) -> None:
         self._live = set(names)
 
+    def is_favorite(self, row: int) -> bool:
+        return self._keys[row] in self._fav
+
+    def set_favorites(self, keys) -> bool:
+        """Favori karoların yolları (`key` biçiminde). Dönüş: değişti mi."""
+        keys = frozenset(keys)
+        if keys == self._fav:
+            return False
+        self._fav = keys
+        return True
+
 
 # ---------------------------------------------------------------------------------------------------- çizim
 class GalleryDelegate(QStyledItemDelegate):
-    """Kare, yuvarlak köşeli karolar: video süresi hapı, Canlı Fotoğraf rozeti, seçim halkası, üzerine gelince ad."""
+    """Kare, yuvarlak köşeli karolar: video süresi hapı, Canlı Fotoğraf rozeti, favori yıldızı, seçim halkası, üzerine
+    gelince ad. Rozetlerin yerleri: CANLI sol üst, yıldız sağ üst, video hapı sağ alt, ad alt şeritte."""
 
     def __init__(self, view: GalleryView, provider: ThumbnailProvider) -> None:
         super().__init__(view)
@@ -490,6 +504,8 @@ class GalleryDelegate(QStyledItemDelegate):
         self._placeholder = stage.lighter(185) if dark else stage.darker(108)
         self._muted = QColor(pal.get("text_muted", "#9e9e9e"))
         self._ring = QColor(pal.get("accent_edge", "#4DD0E1"))
+        # Yıldız rozetin koyu zemininde durur: her temada vurgunun açık tonu (koyu: hi_dark, açık: hi_light)
+        self._star = QColor(pal.get("accent_hi", "#4DD0E1"))
         self._hover = QColor(255, 255, 255, 26) if dark else QColor(0, 0, 0, 18)
         self._view.viewport().update()
 
@@ -573,6 +589,8 @@ class GalleryDelegate(QStyledItemDelegate):
             pill_w = self._draw_video_pill(painter, option, tile_f, self._provider.duration(key), small)
         if model.is_live(row):
             self._draw_live_badge(painter, option, tile_f, small)
+        if model.is_favorite(row):
+            self._draw_fav_badge(painter, tile_f, small)
         if (hover or selected) and side >= 120:
             self._draw_caption(painter, option, tile_f, str(index.data(Qt.ItemDataRole.DisplayRole) or ""), pill_w)
         if selected:
@@ -634,6 +652,27 @@ class GalleryDelegate(QStyledItemDelegate):
         if text:
             painter.setPen(QColor(255, 255, 255))
             painter.drawText(QRectF(cx + 5.5 + 5.0, box.top(), w, h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text)
+
+    def _draw_fav_badge(self, painter: QPainter, tile: QRectF, small: bool) -> QRectF:
+        """Favori: sağ üstte, CANLI rozetiyle aynı koyu yuvarlak zeminde vurgu renginde dolu yıldız (yazısız)."""
+        h = 18.0 if small else 20.0
+        box = QRectF(tile.right() - h - 6.0, tile.top() + 6.0, h, h)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(0, 0, 0, 150))
+        painter.drawEllipse(box)
+        painter.save()
+        # 32'lik ızgarada çizilen yıldız rozetin ortasına ~%70 boyla sığdırılır
+        scale = h * 0.70 / 22.4
+        painter.translate(box.center())
+        painter.scale(scale, scale)
+        painter.translate(-16.0, -16.2)
+        pen = QPen(self._star, 1.4)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(self._star)
+        painter.drawPath(star_path())
+        painter.restore()
+        return box
 
     def _draw_caption(self, painter: QPainter, option, tile: QRectF, name: str, reserve: int) -> None:
         h = min(46.0, tile.height() * 0.36)
@@ -765,6 +804,11 @@ class GalleryView(QListView):
     def set_live_text(self, text: str) -> None:
         self._delegate.live_text = text
         self.viewport().update()
+
+    def set_favorites(self, keys) -> None:
+        """Favori karoların yolları (`str(Path)`): sağ üstlerinde yıldız rozeti çizilir."""
+        if self._model.set_favorites(keys):
+            self.viewport().update()
 
     def refresh_scale(self) -> None:
         """Ekran ölçeği değişti: eski ölçekte hazırlanmış karo piksellerini at, yeniden çiz."""

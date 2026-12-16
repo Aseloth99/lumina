@@ -96,6 +96,9 @@ class SiblingWorkWaitsForFirstFrameTest(_WindowCase):
         from app.ui import filmstrip as fs_mod
         from app.ui import main_window as mw
 
+        # Şerit, düğme kümesinin yanında en az 100 px yer kalınca görünür; 900 px'te (favori yıldızıyla) gizli kalır
+        # ve gizli şeridin eski genişliği tek kutu sayar. Şeridin görünür olduğu genişlikte ölç.
+        self.win.resize(1000, 600)
         target = self.files[2]
         gate = threading.Event()
         real_load = image_loader.load_pil

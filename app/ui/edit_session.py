@@ -616,7 +616,7 @@ class EditSessionMixin:
 
     def _edit_retry_autoplay(self) -> None:
         if not self._edit_on and self.isVisible():
-            self._maybe_autoplay()
+            self._maybe_autoplay()  # İşaretle açıldıysa yeniden ertelenir, o kapanınca denenir
 
     def _edit_abort(self) -> None:
         """Başka bir dosya gösterilmek üzere: oturum sessizce biter, tuvale dokunulmaz."""
