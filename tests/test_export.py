@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import dataclasses
 import io
+import functools
 import os
 import pathlib
 import sys
@@ -68,7 +69,10 @@ def make_exif(orientation: int = 1, maker_note: int = 0) -> Image.Exif:
     return exif
 
 
+@functools.lru_cache(maxsize=1)
 def srgb_icc() -> bytes:
+    """Tek bir sRGB profili: createProfile başlığa o anın zamanını yazar; her çağrıda yeni profil üretilirse saniye
+    sınırına denk gelen testte gömülü profil ile karşılaştırılan profil farklı çıkıyordu."""
     from PIL import ImageCms
 
     return ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()

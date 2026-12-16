@@ -188,7 +188,12 @@ class Toast(QObject):
         self._button.setVisible(bool(action_text))
         self._button.setText(action_text)
         self._chip.show()
+        # Düzenler şimdi yeniden hesaplansın: yoksa taşıyıcı pencerenin asgari genişliği önceki (ör. eylem düğmeli,
+        # daha uzun) mesajdan kalır, setGeometry onu küçültemez ve kısa "Güncel · v1.3.2" uzun bir kapsülde çıkar.
+        self._chip.layout().activate()
         self._chip.adjustSize()
+        if self._host.layout() is not None:
+            self._host.layout().activate()
         hint = self._chip.sizeHint()
         w = min(max(hint.width(), 120), max(160, anchor.width() - 40))
         h = max(hint.height(), 34)

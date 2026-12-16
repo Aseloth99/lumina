@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import dataclasses
 import io
+import functools
 import os
 import pathlib
 import struct
@@ -110,7 +111,10 @@ def wide_gamut_icc() -> bytes:
     return header + struct.pack(">I", len(tags)) + table + body
 
 
+@functools.lru_cache(maxsize=1)
 def srgb_icc() -> bytes:
+    """Tek bir sRGB profili: createProfile başlığa o anın zamanını yazar; her çağrıda yeni profil üretilirse saniye
+    sınırına denk gelen testte gömülü profil ile karşılaştırılan profil farklı çıkıyordu."""
     from PIL import ImageCms
 
     return ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
