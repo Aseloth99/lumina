@@ -37,6 +37,13 @@ from app.resources import theme  # noqa: E402
 from app.ui import motion  # noqa: E402
 
 
+def _pump_until(cond, ms: int) -> None:
+    end = time.monotonic() + ms / 1000.0
+    while not cond() and time.monotonic() < end:
+        QCoreApplication.processEvents()
+        time.sleep(0.004)
+
+
 def _pump(ms: int = 0) -> None:
     end = time.monotonic() + ms / 1000.0
     while True:
@@ -79,10 +86,12 @@ class HoverFadeTest(unittest.TestCase):
         with mock.patch.object(motion, "animations_enabled", lambda: True):
             QApplication.sendEvent(btn, QEvent(QEvent.Type.Enter))
             self.assertLess(fade.level(), 1.0, "anında değil")
-            _pump(motion.HOVER_IN_MS + 120)
+            # Sabit süre değil koşul: süreçteki ilk çizim (yazı tipi veritabanı) yüklüyken animasyon geç başlayabilir.
+            _pump_until(lambda: fade.level() >= 0.995, motion.HOVER_IN_MS + 2000)
             self.assertAlmostEqual(fade.level(), 1.0, places=2)
             QApplication.sendEvent(btn, QEvent(QEvent.Type.Leave))
-            _pump(motion.HOVER_OUT_MS + 120)
+            self.assertGreater(fade.level(), 0.0, "anında değil")
+            _pump_until(lambda: fade.level() <= 0.005, motion.HOVER_OUT_MS + 2000)
             self.assertAlmostEqual(fade.level(), 0.0, places=2)
 
     def test_the_button_paints_the_veil_itself(self) -> None:

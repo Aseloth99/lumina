@@ -67,10 +67,15 @@ from app.core.explorer_sort import (
 )
 from app.core.image_loader import (
     ImageLoadWorker,
+    LoadWant,
     VideoPosterWorker,
     get_cached_image,
     has_cached_entry,
+    is_decoding,
+    load_pil,
     path_key,
+    pil_to_qimage,
+    put_cached_image,
     same_path_text,
 )
 from app.core.matcher import (
@@ -193,6 +198,10 @@ SYSTEM_INTEGRATION = sys.platform == "win32"
 # İlk kare bu süre içinde çizilmezse (çok büyük/yavaş görsel, gizli pencere) bekletilen yan işler yine başlar.
 FRAME_GATE_MAX_MS = 2500
 
+# Komşu fotoğrafların ön yüklemesi, gezinme bu kadar durulunca başlar: geçiş (fotoğraf 150 ms, cam zemini ~220 ms)
+# sırasında işçinin Python kilidi arayüzü takmasın; ok tuşu basılı tutulurken de boşuna çözülmesin.
+PRELOAD_DELAY_MS = 300
+
 # Gezinerek gelinen video kendiliğinden oynamaya başladıktan sonra ← / → bu kadar süre gezinmeyi sürdürür
 # (oynatma BAŞLADIĞI andan sayılır; yavaş açılan dosyada açılış süresi pencereden yenmez).
 NAV_GRACE_MS = 3000
@@ -272,6 +281,11 @@ class MainWindow(EditSessionMixin, MediaActionsMixin, FramelessWindow):
         self.current_match: LiveMatch | None = None
         self._unplayable_paths: set[str] = set()
         self._load_token = 0
+        self._load_want = LoadWant()  # işçiler eskiyen işi bununla atlar (bkz. _bump_load_token)
+        self._full_now_token = None  # hızlı karenin tam hâli elle (hemen) getirildiyse o yüklemenin jetonu
+        self._preview_token = None  # tuvaldeki hızlı kareyi gösteren yüklemenin jetonu
+        self._full_failed = None  # tam hâli çözülemeyen hızlı karenin dosyası (yakınlaştırmada yeniden denenmez)
+        self._full_error = ""
         self._playing = False
         self._display_path: Path | None = None
         self._has_audio = True
@@ -319,6 +333,9 @@ class MainWindow(EditSessionMixin, MediaActionsMixin, FramelessWindow):
         self._frame_gate_timer = QTimer(self)
         self._frame_gate_timer.setSingleShot(True)
         self._frame_gate_timer.timeout.connect(self._release_frame_gate)
+        self._preload_timer = QTimer(self)
+        self._preload_timer.setSingleShot(True)
+        self._preload_timer.timeout.connect(self._start_adjacent_preloads)
 
         self._build_ui()
         startup_trace.mark("ui_built")
@@ -940,6 +957,7 @@ class MainWindow(EditSessionMixin, MediaActionsMixin, FramelessWindow):
         self.empty.btn_folder.clicked.connect(self.select_folder)
 
         self.canvas = PhotoCanvas()
+        self.canvas.full_image_request = self._ensure_full_image_for_view
         self.canvas.activated.connect(self._on_canvas_activated)
         self.canvas.context_requested.connect(self.show_photo_menu)
         self.canvas.zoom_changed.connect(self._refresh_mode_buttons)
@@ -2114,7 +2132,7 @@ class MainWindow(EditSessionMixin, MediaActionsMixin, FramelessWindow):
         self.canvas.stop_gif()
         self._reset_frame_gate()
         # Yolda olan görüntü / Live araması sonuçları artık uygulanmasın.
-        self._load_token += 1
+        self._bump_load_token()
         self._match_token += 1
         self._hide_seek_preview()
         self.volume_popup.hide()
@@ -2830,6 +2848,12 @@ class MainWindow(EditSessionMixin, MediaActionsMixin, FramelessWindow):
         if self._frame_pending:
             self._after_frame(self._preload_adjacent)
             return
+        self._preload_timer.start(PRELOAD_DELAY_MS)  # gezinme sürdükçe yeniden kurulur (bkz. PRELOAD_DELAY_MS)
+
+    def _start_adjacent_preloads(self) -> None:
+        if self._frame_pending:
+            self._after_frame(self._preload_adjacent)  # bu arada yeni bir dosya açıldı: önce onun karesi
+            return
         if not self._folder_ready or not self.image_files or self._gallery_on:
             return
         for delta in (1, -1, 2):
@@ -2838,7 +2862,7 @@ class MainWindow(EditSessionMixin, MediaActionsMixin, FramelessWindow):
                 p = self.image_files[idx]
                 suf = p.suffix.lower()
                 if suf not in VIDEO_EXTS and suf != ".livp" and suf != ".gif":
-                    if not has_cached_entry(p):
+                    if not has_cached_entry(p) and not is_decoding(p):
                         worker = ImageLoadWorker(str(p), token=-1)
                         self.pool.start(worker)
 
@@ -2848,6 +2872,7 @@ class MainWindow(EditSessionMixin, MediaActionsMixin, FramelessWindow):
         beklet: ağ/WSL yolunda ve meşgul CPU'da bunlar ilk kareyle aynı diski/CPU'yu paylaşıyordu."""
         self._frame_pending = True
         self._frame_gate_timer.start(FRAME_GATE_MAX_MS)
+        self._preload_timer.stop()
 
     def _after_frame(self, fn) -> None:
         if not self._frame_pending:
@@ -2928,7 +2953,7 @@ class MainWindow(EditSessionMixin, MediaActionsMixin, FramelessWindow):
             self.current_match = LiveMatch(str(path), False, "video")
             self._display_path = path
             self._has_audio = True
-            self._load_token += 1
+            self._bump_load_token()
             worker = VideoPosterWorker(str(path), self._load_token)
             worker.signals.loaded.connect(self._on_image_loaded)
             worker.signals.meta.connect(self._on_poster_meta)
@@ -2959,15 +2984,16 @@ class MainWindow(EditSessionMixin, MediaActionsMixin, FramelessWindow):
         if path.suffix.lower() != ".livp":
             self._after_frame(lambda p=path: self._resolve_match(p))
         self._display_path = display_path
-        self._load_token += 1
+        self._bump_load_token()
         cached = get_cached_image(display_path) if has_cached_entry(display_path) else None
         if cached is not None:
             # Önbellekte hazır: 0 ms gecikmeyle anında göster!
             qimg, w, h = cached
             self._on_image_loaded(str(display_path), qimg, w, h, self._load_token)
         else:
-            worker = ImageLoadWorker(str(display_path), self._load_token)
+            worker = ImageLoadWorker(str(display_path), self._load_token, self._load_want, self._quick_fit())
             worker.signals.loaded.connect(self._on_image_loaded)
+            worker.signals.preview.connect(self._on_image_preview)
             worker.signals.upgraded.connect(self._on_image_upgraded)
             worker.signals.failed.connect(self._on_image_failed)
             self.pool.start(worker)
@@ -2977,6 +3003,21 @@ class MainWindow(EditSessionMixin, MediaActionsMixin, FramelessWindow):
         self._refresh_details()
         self.stage.layout_chrome()
         # Komşuların ön yüklemesi _on_image_loaded'da (kare çizildikten sonra) başlar.
+
+    def _bump_load_token(self) -> None:
+        self._load_token += 1
+        self._load_want.token = self._load_token
+
+    def _quick_fit(self) -> tuple[float, float, bool] | None:
+        """Büyük JPEG'in hızlı karesi için tuvalin aygıt pikseli boyu (sığdır/doldur); tam ekranda ekranın kendisi."""
+        canvas = self.canvas
+        vp = canvas.viewport()
+        dpr = canvas.devicePixelRatioF()
+        w, h = vp.width(), vp.height()
+        if self.isFullScreen() and self.screen() is not None:
+            size = self.screen().size()
+            w, h = max(w, size.width()), max(h, size.height())
+        return (w * dpr, h * dpr, bool(getattr(canvas, "_fill", False)))
 
     def _resolve_match(self, path: Path, seek: bool = True) -> None:
         if path_key(path) in self._unplayable_paths:
@@ -3012,7 +3053,67 @@ class MainWindow(EditSessionMixin, MediaActionsMixin, FramelessWindow):
             return
         self._resolve_match(path, seek=False)
 
-    def _on_image_loaded(self, path: str, qimage: QImage, _w: int, _h: int, token: int) -> None:
+    def _on_image_preview(self, path: str, qimage: QImage, w: int, h: int, token: int) -> None:
+        """Büyük JPEG'in ekran boyu hızlı karesi: hemen gösterilir, tam çözünürlük `upgraded` ile gelir."""
+        if token == self._full_now_token:
+            return  # tam hâli zaten elle getirildi: geri düşürme
+        self._on_image_loaded(path, qimage, w, h, token, preview=True)
+
+    def _ensure_full_image(self, *, for_view: bool = False) -> bool:
+        """Hızlı kare gösteriliyorsa tam çözünürlüğü ŞİMDİ getir (önbellekten, yoksa burada çözerek). Gerçek piksellere
+        dayanan her iş bundan sonra çalışır: yakınlaştırma, %100, kopyala, yazdır, arka plan, Farklı Kaydet, kırp,
+        Düzenle. Hızlı kare yalnızca açılıştan sonraki ~0,1 sn içinde görünür; bu yüzden çoğunlukla hiçbir şey yapmaz.
+
+        False: tam hâli alınamadı (dosya silindi/kilitli/bozuk); kare ekranda kalır. Dışa veren işler bunu görünce
+        durur: ekran boyu kare, fotoğrafın kendisiymiş gibi yazılmamalı. `for_view` (yakınlaştırma): başarısız dosya
+        her adımda yeniden denenmez; sıradaki fotoğraf zaten yoldaysa önceki karenin tam hâli GUI'de boşuna çözülmez."""
+        if not self.canvas.is_preview():
+            return True
+        shown = getattr(self, "_shown_image", None)
+        if not shown:
+            self.canvas.end_preview()
+            return True
+        path = str(shown[0])  # tuvaldeki karenin dosyası (sıradaki fotoğraf yükleniyorsa hâlâ öncekinin karesi durur)
+        token = self._load_token
+        display = getattr(self, "_display_path", None)
+        current = self._preview_token == token and display is not None and same_path_text(path, display)
+        cached = get_cached_image(path)
+        if cached is not None:
+            qimg, w, h = cached
+        else:
+            if for_view and (not current or self._full_failed == path):
+                return False
+            try:
+                pil = load_pil(Path(path))
+                qimg, w, h = pil_to_qimage(pil), pil.width, pil.height
+            except Exception as exc:  # noqa: BLE001 — kare kalır; işçi hatayı ayrıca bildirir
+                self._full_failed, self._full_error = path, str(exc)
+                return False
+            put_cached_image(path, qimg, w, h)
+        self._full_failed = None
+        if current:
+            self._on_image_upgraded(path, qimg, w, h, token)
+            self._full_now_token = token  # işçinin birazdan gelecek `upgraded`'ı aynı işi yinelemesin
+            return True
+        # Ekrandaki, önceki yüklemenin karesi (sıradaki fotoğraf ya da dosyanın yeni hâli yolda): onu keskinleştir;
+        # yüklenen gelince zaten yerini alır. Jetonlara dokunulmaz: yoldaki yüklemenin sinyalleri olduğu gibi işlenir.
+        self.canvas.replace_image(QImage(qimg), same_content=True)
+        self._remember_shown_image(path, qimg)
+        return True
+
+    def _ensure_full_image_for_view(self) -> None:
+        self._ensure_full_image(for_view=True)
+
+    def _full_image_missing(self) -> bool:
+        """Dışa veren işlerden önce: tam çözünürlük alınamadıysa söyle ve True dön (iş yapılmaz)."""
+        if self._ensure_full_image():
+            return False
+        MessageBox.warning(self, self.t("error"), self.t("load_fail").format(getattr(self, "_full_error", "") or ""))
+        return True
+
+    def _on_image_loaded(
+        self, path: str, qimage: QImage, _w: int, _h: int, token: int, preview: bool = False
+    ) -> None:
         if token != self._load_token:
             return
         display = getattr(self, "_display_path", None)
@@ -3028,11 +3129,13 @@ class MainWindow(EditSessionMixin, MediaActionsMixin, FramelessWindow):
             and not self._opening_play
             and not self._gallery_on
         )
-        self.canvas.set_qimage(QImage(qimage), crossfade=crossfade)
+        self.canvas.set_qimage(QImage(qimage), crossfade=crossfade, preview=preview)
+        self._preview_token = token if preview else None
+        self._full_failed = None
         self.canvas.attach_svg(path)  # .svg/.svgz: yakınlaştırınca görünen bölge vektörden yeniden çizilir
         self._remember_shown_image(path, qimage)
-        QTimer.singleShot(0, self.canvas.fit_in_window)
-        QTimer.singleShot(50, self.canvas.fit_in_window)
+        QTimer.singleShot(0, self.canvas.refit_if_fitted)
+        QTimer.singleShot(50, self.canvas.refit_if_fitted)
         # Video şu an oynatılıyor veya açılıyorsa fotoğraf tuvaline (canvas) geçme!
         # VideoPosterWorker gecikmeli tamamlandığında oynayan videonun üstüne
         # statik poster görüntüsü bindirip donmuş gibi görünmesine yol açıyordu.
@@ -3045,8 +3148,9 @@ class MainWindow(EditSessionMixin, MediaActionsMixin, FramelessWindow):
 
 
     def _on_image_upgraded(self, path: str, qimage: QImage, _w: int, _h: int, token: int) -> None:
-        """RAW: gömülü önizleme gösterilmişti, tam çözünürlük hazır — görünümü bozmadan değiştir."""
-        if token != self._load_token:
+        """RAW: gömülü önizleme / büyük JPEG: hızlı kare gösterilmişti, tam çözünürlük hazır — görünümü bozmadan
+        değiştir."""
+        if token != self._load_token or token == self._full_now_token:
             return
         display = getattr(self, "_display_path", None)
         if display is None or not same_path_text(path, display):
@@ -3054,7 +3158,9 @@ class MainWindow(EditSessionMixin, MediaActionsMixin, FramelessWindow):
         if self._edit_on and self._edit_take_upgrade(path, QImage(qimage)):
             self._remember_shown_image(path, qimage)  # düzenleme sürüyor: önizleme korunur, taban yenilendi
             return
-        self.canvas.replace_image(QImage(qimage))
+        # Hızlı karenin tam hâli aynı içeriktir (cam zemini korunur); RAW'ın gömülü önizlemesi ise makinenin kendi
+        # işlemesi, renkleri tam çözümden farklı olabilir: zemin yeniden çıkarılır.
+        self.canvas.replace_image(QImage(qimage), same_content=self.canvas.is_preview())
         self._remember_shown_image(path, qimage)
         self.stage.layout_chrome()
 
@@ -3826,7 +3932,7 @@ class MainWindow(EditSessionMixin, MediaActionsMixin, FramelessWindow):
             self._refresh_details()
         self.stage.layout_chrome()
         if self.canvas._fitted:
-            QTimer.singleShot(0, self.canvas.fit_in_window)
+            QTimer.singleShot(0, self.canvas.refit_if_fitted)
 
 
     def _refresh_details(self) -> None:
@@ -3936,8 +4042,8 @@ class MainWindow(EditSessionMixin, MediaActionsMixin, FramelessWindow):
             self._idle_timer.start(5000)
 
         if hasattr(self, "canvas") and getattr(self.canvas, "_fitted", False):
-            QTimer.singleShot(0, self.canvas.fit_in_window)
-            QTimer.singleShot(50, self.canvas.fit_in_window)
+            QTimer.singleShot(0, self.canvas.refit_if_fitted)
+            QTimer.singleShot(50, self.canvas.refit_if_fitted)
 
     def _exit_fullscreen_mode(self) -> None:
         self._fullscreen_backdrop(False)
@@ -4013,8 +4119,8 @@ class MainWindow(EditSessionMixin, MediaActionsMixin, FramelessWindow):
         _polish(self.btn_full)
 
         if hasattr(self, "canvas") and getattr(self.canvas, "_fitted", False):
-            QTimer.singleShot(0, self.canvas.fit_in_window)
-            QTimer.singleShot(50, self.canvas.fit_in_window)
+            QTimer.singleShot(0, self.canvas.refit_if_fitted)
+            QTimer.singleShot(50, self.canvas.refit_if_fitted)
 
     def _layout_overlay_chrome(self) -> None:
         if not self.isFullScreen():
@@ -4532,7 +4638,7 @@ class MainWindow(EditSessionMixin, MediaActionsMixin, FramelessWindow):
         menu.exec(global_pos)
 
     def _copy_image(self) -> None:
-        if self._edit_blocks_canvas_use():
+        if self._edit_blocks_canvas_use() or self._full_image_missing():
             return
         pix = self.canvas.pixmap_item.pixmap()
         if pix.isNull():
@@ -4571,7 +4677,7 @@ class MainWindow(EditSessionMixin, MediaActionsMixin, FramelessWindow):
         klasörüne JPEG olarak yazılır: her biçim çalışır, özgün dosya taşınsa da arka plan kalır."""
         from app.core import wallpaper
 
-        if self._edit_blocks_canvas_use() or not self._can_set_wallpaper():
+        if self._edit_blocks_canvas_use() or not self._can_set_wallpaper() or self._full_image_missing():
             return
         image = self.canvas.pixmap_item.pixmap().toImage()
         rotation = int(getattr(self.canvas, "_rotation", 0)) % 360
@@ -4599,7 +4705,7 @@ class MainWindow(EditSessionMixin, MediaActionsMixin, FramelessWindow):
         self._flash(self.t(done_key), msec=1800)
 
     def _print_image(self) -> None:
-        if self._edit_blocks_canvas_use():
+        if self._edit_blocks_canvas_use() or self._full_image_missing():
             return
         pix = self.canvas.pixmap_item.pixmap()
         if pix.isNull():
@@ -4848,6 +4954,8 @@ class MainWindow(EditSessionMixin, MediaActionsMixin, FramelessWindow):
         if not dest.suffix:
             dest = dest.with_name(dest.name + path.suffix)  # uzantısız ad: özgün biçimde kopya
         try:
+            if not self._ensure_full_image():
+                raise OSError(self.t("load_fail").format(self._full_error))
             pix = self.canvas.pixmap_item.pixmap()
             if not pix.isNull() and dest.suffix.lower() in {".png", ".jpg", ".jpeg", ".bmp", ".webp"} and dest.suffix.lower() != ext:
                 if not pix.save(str(dest)):
@@ -4912,6 +5020,7 @@ class MainWindow(EditSessionMixin, MediaActionsMixin, FramelessWindow):
         if not self._edit_guard(self.close):
             event.ignore()  # kaydedilmemiş düzenleme: vazgeçildi ya da kopya kaydediliyor (bitince kapanır)
             return
+        self._preload_timer.stop()  # kapanan pencere komşu fotoğrafları çözmeye başlamasın
         if hasattr(self, "volume_popup"):
             self.volume_popup.hide()
         if hasattr(self, "seek_preview"):

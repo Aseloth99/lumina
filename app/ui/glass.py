@@ -445,9 +445,14 @@ class GlassBackdrop(QObject):
             return  # oynayan videonun karesi kaynak: tuvaldeki poster onu ezmez (set_video_frame(None) geri verir)
         pix = self._current_pixmap()
         key = pix.cacheKey() if pix is not None else None
-        if key is not None and key == self._source_key and (
-            self._source is not None or self._source_pending or self._source_dirty
-        ):
+        has_source = self._source is not None or self._source_pending or self._source_dirty
+        if key is not None and key == self._source_key and has_source:
+            return
+        canvas = getattr(self._win, "canvas", None)
+        if key is not None and has_source and getattr(canvas, "upgrading", False):
+            # Aynı fotoğrafın tam çözünürlüğü geldi (hızlı kare / RAW önizlemesinin yerine): 320 px'lik bulanık
+            # kaynak aynı kalır; yeniden çıkarıp katmanları baştan hesaplamak (ve geçiş) boşa iş olurdu.
+            self._source_key = key
             return
         self._source_key = key
         self._source_gen += 1

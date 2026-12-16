@@ -204,9 +204,9 @@ class PrefetchTest(_App):
         started: list[str] = []
 
         class CountLoad(mw.ImageLoadWorker):
-            def __init__(self, path, token):
+            def __init__(self, path, token, *a, **k):
                 started.append(path)
-                super().__init__(path, token)
+                super().__init__(path, token, *a, **k)
 
         with mock.patch.object(mw, "ImageLoadWorker", CountLoad):
             win = mw.MainWindow(str(photo))

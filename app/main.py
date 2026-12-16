@@ -247,6 +247,10 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationDisplayName("Lumina")
     app.setApplicationVersion(get_version())
     update_boot.arm(app, boot)  # deneme sürecindeki yeni sürüm 60 sn / temiz çıkışta kendini kanıtlar
+    from app.core import timer_res
+
+    # Önde iken 1 ms zamanlayıcı: akıcı geçişler, işçiler arayüzü daha kısa bekletir (bkz. timer_res).
+    app.applicationStateChanged.connect(timer_res.on_application_state)
     for effect in (
         Qt.UIEffect.UI_AnimateCombo,
         Qt.UIEffect.UI_AnimateMenu,

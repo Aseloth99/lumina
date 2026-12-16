@@ -105,6 +105,13 @@ class SiblingWorkWaitsForFirstFrameTest(_WindowCase):
                 gate.wait(10)
             return real_load(path)
 
+        real_quick = image_loader.load_pil_quick
+
+        def slow_quick(path, fit):  # büyük JPEG'in ekran boyu hızlı karesi de bekletilir
+            if Path(path) == target:
+                gate.wait(10)
+            return real_quick(path, fit)
+
         counts = {"live": 0, "preload": 0, "thumb": 0}
 
         class CountLive(mw.LiveResolveWorker):
@@ -113,10 +120,10 @@ class SiblingWorkWaitsForFirstFrameTest(_WindowCase):
                 super().__init__(*a, **k)
 
         class CountLoad(mw.ImageLoadWorker):
-            def __init__(self, path, token):
+            def __init__(self, path, token, *a, **k):
                 if token < 0:
                     counts["preload"] += 1
-                super().__init__(path, token)
+                super().__init__(path, token, *a, **k)
 
         class CountThumb(fs_mod.ThumbWorker):
             def __init__(self, *a, **k):
@@ -124,6 +131,7 @@ class SiblingWorkWaitsForFirstFrameTest(_WindowCase):
                 super().__init__(*a, **k)
 
         with mock.patch.object(image_loader, "load_pil", slow_load), \
+             mock.patch.object(image_loader, "load_pil_quick", slow_quick), \
              mock.patch.object(mw, "LiveResolveWorker", CountLive), \
              mock.patch.object(mw, "ImageLoadWorker", CountLoad), \
              mock.patch.object(fs_mod, "ThumbWorker", CountThumb):
@@ -285,6 +293,10 @@ class StartupImportsTest(unittest.TestCase):
             "from app.ui.main_window import MainWindow\n"
             "w = MainWindow()\n"
             "print(json.dumps({m: m in sys.modules for m in ('cv2', 'numpy', 'rawpy', 'imagecodecs', 'app.core.hdr', 'app.ui.updates')}))\n"
+            # Sonuç yazıldı: kapatılmamış pencereyle yorumlayıcı kapanışında Qt nesnelerinin yıkım sırası ara sıra
+            # 0xC0000005 veriyordu (denetlenen şeyle ilgisiz). Doğrudan çık.
+            "sys.stdout.flush()\n"
+            "os._exit(0)\n"
             # Bu test yalnızca içe aktarılanları ölçer. Betik pencereyi kapatmadan bitince yorumlayıcı kapanışında Qt
             # nesneleri rastgele sırayla silinir ve süreç ara sıra erişim ihlaliyle ölüyordu (60 denemede 1; gerçek
             # giriş noktasında, pencere kapanarak çıkarken hiç olmuyor): çıktıyı yazıp temizlik yapmadan çık.

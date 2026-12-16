@@ -317,6 +317,8 @@ class MediaActionsMixin:
     def _start_crop(self) -> None:
         if not self._can_crop():
             return
+        if self._full_image_missing():  # hızlı kare gösteriliyorsa: çerçeve tam çözünürlüğün üstünde açılsın
+            return
         in_edit = bool(getattr(self, "_edit_on", False))
         if in_edit and self._edit_crop_prepare():
             return  # oturumda kırpılmış kare gösteriliyor: çerçeve, kırpılmamış kare gelince açılır
@@ -329,7 +331,7 @@ class MediaActionsMixin:
             # düzenleme oturumunda çerçeve dosya yazmaz, oturuma uygulanır
             "save": self.t("edit_crop_apply" if in_edit else "crop_save"),
         }
-        self._crop_overlay = CropOverlay(self.canvas, labels)
+        self._crop_overlay = CropOverlay(self.canvas, labels, full_ok=in_edit)
         self._crop_overlay.finished.connect(self._finish_crop)
         if in_edit:
             self._edit_crop_opened(self._crop_overlay)

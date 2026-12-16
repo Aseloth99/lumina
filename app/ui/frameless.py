@@ -57,6 +57,7 @@ _INTERACTIVE_NAMES = {
     "seekPreview",
     "dockWrap",
     "bottomDock",
+    "cropOverlay",  # kırpma çerçevesi: sürükleme çerçeveyi taşır / boyutlandırır, pencereyi değil
 }
 
 # Ekran yapılandırması değişince (RDP ile bağlanma, çözünürlük/ölçek değişimi, monitör tak-çıkar) pencere bu kadar

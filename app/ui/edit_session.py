@@ -434,6 +434,8 @@ class EditSessionMixin:
         self._stop_slideshow()
         if self._details_on:
             self.hide_details()  # iki panel aynı yuvada: biri açılınca öbürü kapanır
+        if self._full_image_missing():  # hızlı kare gösteriliyorsa oturum tam çözünürlükle başlasın
+            return
         self._edit_begin()
 
     def _edit_begin(self) -> None:
@@ -867,7 +869,7 @@ class EditSessionMixin:
             self._edit_refresh_initial_image()
         if self._edit_last is None and not self._edit_taken_rotation:
             if not self._edit_before:
-                self.canvas.replace_image(qimage)  # tuvalde taban var: iyi sürümüyle değişir
+                self.canvas.replace_image(qimage)  # tuvalde taban var: iyi sürümüyle değişir (RAW: renkler farklı olabilir)
         else:
             self._edit_request_preview(strict=True)
         return True

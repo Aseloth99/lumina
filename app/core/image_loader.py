@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import collections
+import functools
 import importlib
 import io
+import math
 import os
 import threading
+import time
 from importlib.util import find_spec
 from pathlib import Path
 
@@ -111,6 +114,39 @@ RAW_EXTS = {
 }
 
 
+_SRGB_NAMES = {"srgb", "srgb built-in", "srgb profile", "srgb2014", "srgb iec61966-2.1", "srgb iec61966-2-1"}
+
+
+def _is_srgb_description(description: str | None) -> bool:
+    """Profil açıklaması standart sRGB'yi mi anlatıyor? Yalnızca bilinen adlar: "Linear sRGB", "sRGB-elle-V2-g10" gibi
+    adında sRGB geçen ama gamı farklı profiller dönüştürülmeli (yanlışlıkla atlanırsa renkler bozuk görünür; tanınmayan
+    sRGB ise yalnızca boşa dönüştürülür)."""
+    name = " ".join((description or "").strip().lower().split())
+    return name in _SRGB_NAMES or name.startswith("srgb iec61966-2.1 ") or name.startswith("srgb iec61966-2-1 ")
+
+
+@functools.lru_cache(maxsize=16)
+def _icc_transform(profile: bytes):
+    """Gömülü RGB profilinden sRGB'ye dönüşüm; sRGB profili (dönüştürmek boşa ~50 ms/24 MP sürer, sonuç aynı) ya da RGB
+    olmayan profil (gri/CMYK: eskiden de dönüştürülemiyordu) için None.
+
+    Aynı fotoğraf makinesinin / telefonun dosyaları aynı profili taşır: dönüşüm bir kez kurulur. NOCACHE: littleCMS'in
+    tek piksellik önbelleği iş parçacıkları arasında paylaşılınca yarışır; ön yükleme işçileri aynı dönüşümü
+    eşzamanlı kullanır."""
+    from PIL import ImageCms
+
+    src = ImageCms.ImageCmsProfile(io.BytesIO(profile))
+    if (getattr(src.profile, "xcolor_space", "") or "").strip().upper() != "RGB":
+        return None
+    try:
+        if _is_srgb_description(ImageCms.getProfileDescription(src)):
+            return None
+    except Exception:  # noqa: BLE001 — açıklaması okunamayan profil yine dönüştürülür
+        pass
+    dst = ImageCms.createProfile("sRGB")
+    return ImageCms.buildTransform(src, dst, "RGB", "RGB", flags=ImageCms.Flags.NOCACHE)
+
+
 def _apply_icc(img: Image.Image) -> Image.Image:
     profile = img.info.get("icc_profile")
     if not profile:
@@ -118,11 +154,12 @@ def _apply_icc(img: Image.Image) -> Image.Image:
     try:
         from PIL import ImageCms
 
-        src = ImageCms.ImageCmsProfile(io.BytesIO(profile))
-        dst = ImageCms.createProfile("sRGB")
+        transform = _icc_transform(bytes(profile))
+        if transform is None:
+            return img
         alpha = img.split()[-1] if img.mode == "RGBA" else None
         work = img.convert("RGB") if img.mode != "RGB" else img
-        converted = ImageCms.profileToProfile(work, src, dst, outputMode="RGB")
+        converted = ImageCms.applyTransform(work, transform)
         if converted is None:
             return img
         if alpha is not None:
@@ -214,7 +251,9 @@ def load_pil(path: Path) -> Image.Image:
         try:
             with Image.open(path) as raw:
                 raw.load()
-                img = raw.copy()
+                # JPEG load() tüm pikselleri okur, dosya kapanınca görüntü kullanılabilir kalır: 24 MP'de ~20 ms'lik
+                # kopya gereksiz. Öteki biçimler (çok kareli, tembel okuyan) kopyalanır.
+                img = raw if raw.format in ("JPEG", "MPO") else raw.copy()
         except Exception:
             if suffix == ".jxl" and HAS_IMAGECODECS:
                 import imagecodecs
@@ -231,7 +270,13 @@ def load_pil(path: Path) -> Image.Image:
             else:
                 raise
 
-    img = ImageOps.exif_transpose(img)
+    return _finish_pil(img)
+
+
+def _finish_pil(img: Image.Image) -> Image.Image:
+    """Yön (EXIF), renk profili (sRGB'ye) ve RGB/RGBA kipi. `img` çağıranın kendi nesnesidir: yön yerinde düzeltilir
+    (yönsüz dosyada eskiden 24 MP'lik boşuna bir kopya yapılıyordu, ~20 ms)."""
+    ImageOps.exif_transpose(img, in_place=True)
     img = _apply_icc(img)
     if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in getattr(img, "info", {})):
         if img.mode != "RGBA":
@@ -239,6 +284,48 @@ def load_pil(path: Path) -> Image.Image:
     elif img.mode != "RGB":
         img = img.convert("RGB")
     return img
+
+
+QUICK_EXTS = frozenset({".jpg", ".jpeg", ".jpe", ".jfif"})
+QUICK_MIN_SIDE = 400  # pencere bundan küçükse (henüz yerleşmemiş) hızlı kare yapılmaz
+
+
+def quick_scale(size: tuple[int, int], fit: tuple[float, float, bool], orientation: int = 1) -> float:
+    """Görüntünün (kayıtlı yönde `size`) `fit` = (genişlik, yükseklik, doldur) aygıt pikseli kutusundaki ölçeği."""
+    fw, fh, fill = fit
+    if orientation in (5, 6, 7, 8):  # dosyada yan yatık: kutu da yan yatırılır
+        fw, fh = fh, fw
+    w, h = size
+    if w < 1 or h < 1:
+        return 1.0
+    return max(fw / w, fh / h) if fill else min(fw / w, fh / h)
+
+
+def load_pil_quick(path: Path, fit: tuple[float, float, bool]) -> tuple[Image.Image, tuple[int, int]] | None:
+    """Büyük JPEG'i ekranın gerektirdiği boyda çözer (libjpeg DCT ölçekleme: 1/2, 1/4, 1/8): 24 MP'lik fotoğraf
+    pencerede zaten dörtte bir boyda görünür. Ekranda en az bir aygıt pikseline bir görüntü pikseli düşer (bulanık
+    değil). Dönüş: (kare, fotoğrafın yönü düzeltilmiş gerçek boyu). Küçültme kazandırmıyorsa None: çağıran tam çözüme
+    geçer (iki kez çözülmez)."""
+    if Path(path).suffix.lower() not in QUICK_EXTS or min(fit[0], fit[1]) < QUICK_MIN_SIDE:
+        return None
+    with Image.open(path) as raw:
+        if raw.format not in ("JPEG", "MPO"):
+            return None
+        w, h = raw.size
+        try:
+            orientation = int(raw.getexif().get(0x0112, 1) or 1)
+        except Exception:  # noqa: BLE001 — bozuk EXIF: yön yok sayılır
+            orientation = 1
+        scale = quick_scale((w, h), fit, orientation)
+        if scale >= 0.5:
+            return None  # DCT ölçekleme en az yarıya indirir; yarıdan büyük gerekiyorsa kazanç yok
+        need = (max(1, math.ceil(w * scale)), max(1, math.ceil(h * scale)))
+        if raw.draft(raw.mode, need) is None or raw.size == (w, h):
+            return None
+        raw.load()
+        img = raw
+    full = (h, w) if orientation in (5, 6, 7, 8) else (w, h)
+    return _finish_pil(img), full
 
 
 _RAW_PREVIEW_MIN_SIDE = 800  # daha küçük gömülü önizleme bulanık görünür; atla
@@ -277,24 +364,83 @@ def extract_raw_preview(path: Path) -> Image.Image | None:
         return None
 
 
+_QIMAGE_RAW = {"RGB": ("BGRX", QImage.Format.Format_RGB32), "RGBA": ("BGRa", QImage.Format.Format_ARGB32_Premultiplied)}
+_ENCODE_CHUNK = 1 << 19
+_OPAQUE = memoryview(b"\xff" * (_ENCODE_CHUNK // 4))
+
+
+def _encode_into_qimage(img: Image.Image) -> QImage:
+    """Pillow'un ham kodlayıcısı pikselleri ~0,5 MB'lık parçalarla doğrudan QImage'ın kendi belleğine (Qt'nin bayt
+    sırası, önceden çarpılmış alfa) yazar. Tek parça `tobytes()` + `convertToFormat` 24 MP'de ~75 ms sürüyor ve
+    Python kilidini (GIL) 20+ ms'lik bloklarla tutuyordu: işçi çözerken arayüz geçişleri takılıyordu. Böylece hem
+    daha hızlı (~50 ms) hem her parçadan sonra kilit bırakılır (`sleep(0)`): arayüz iş parçacığı her olayda
+    (uygulama geneli olay süzgeci Python'da) kilidi alır; döngü kilidi bırakmasa her alışta ~5 ms beklerdi.
+
+    RGB32'de dördüncü bayt 0xFF olmalı; Pillow'un BGRX'i oraya 0 yazar. Qt o baytı çoğu yerde yok sayar ama saydamlıkla
+    çizimde (geçiş efekti, yumuşak ölçekleme + opaklık) ve ARGB hedefe kopyada fotoğraf görünmez olur: her parçada 0xFF
+    yapılır (24 MP'de toplam ~10 ms)."""
+    img.load()
+    raw, fmt = _QIMAGE_RAW[img.mode]
+    opaque = fmt == QImage.Format.Format_RGB32
+    q = QImage(img.width, img.height, fmt)
+    if q.isNull():
+        raise MemoryError("QImage ayrılamadı")
+    if q.bytesPerLine() != img.width * 4:
+        raise ValueError("beklenmeyen satır adımı")
+    size = q.sizeInBytes()
+    ptr = q.bits()
+    ptr.setsize(size)
+    view = memoryview(ptr).cast("B")
+    encoder = Image._getencoder(img.mode, "raw", (raw, 0, 1))
+    encoder.setimage(img.im)
+    offset = 0
+    bufsize = max(_ENCODE_CHUNK, q.bytesPerLine())
+    pad = _OPAQUE if bufsize == _ENCODE_CHUNK else memoryview(b"\xff" * (bufsize // 4))
+    while True:
+        count, status, data = encoder.encode(bufsize)
+        if count:
+            if offset + count > size or count % 4:
+                raise ValueError("beklenmeyen parça boyu")
+            chunk = data if count == len(data) else data[:count]
+            if opaque:
+                chunk = bytearray(chunk)
+                chunk[3::4] = pad[: count // 4]
+            view[offset:offset + count] = chunk
+            offset += count
+        if status:
+            break
+        time.sleep(0)  # kilidi bekleyen arayüze bırak
+    if status < 0 or offset != size:
+        raise ValueError(f"ham kodlama yarım kaldı ({status}, {offset}/{size})")
+    return q
+
+
 def pil_to_qimage(img: Image.Image) -> QImage:
-    """PIL tamponunun GC ile silinmemesi için QImage kopyalanır. Saydamlık yoksa RGB888 kullanılır."""
+    """PIL görüntüsünden, ekranın (raster QPixmap) kullandığı biçimde QImage: saydamlık yoksa RGB32, varsa
+    ARGB32_Premultiplied. Dönüşüm işçide yapılır; GUI'de `QPixmap.fromImage` veriyi dönüştürmeden paylaşır (24 MP'de
+    eskiden her gezinmede GUI'de ~23 ms RGB888 → RGB32 dönüşümü vardı). Sonuç kendi belleğine sahiptir (PIL
+    baytlarına bağlı değil)."""
+    if img.mode not in ("RGB", "RGBA"):
+        img = img.convert("RGBA")
+    try:
+        return _encode_into_qimage(img)
+    except Exception:  # noqa: BLE001 — Pillow'un iç kodlayıcısı değişirse: yavaş ama aynı sonuçlu yol
+        pass
     if img.mode == "RGB":
         buf = img.tobytes("raw", "RGB")
         qimg = QImage(buf, img.width, img.height, img.width * 3, QImage.Format.Format_RGB888)
-        return qimg.copy()
-    if img.mode != "RGBA":
-        img = img.convert("RGBA")
+        return qimg.convertToFormat(QImage.Format.Format_RGB32)
     buf = img.tobytes("raw", "RGBA")
     qimg = QImage(buf, img.width, img.height, img.width * 4, QImage.Format.Format_RGBA8888)
-    return qimg.copy()
-
+    return qimg.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
 
 
 class ImageLoadSignals(QObject):
     loaded = pyqtSignal(str, QImage, int, int, int)  # path, image, w, h, token
     # RAW: gömülü önizleme `loaded` ile gösterildikten sonra tam çözünürlük `upgraded` ile gelir.
     upgraded = pyqtSignal(str, QImage, int, int, int)
+    # Büyük JPEG: önce ekran boyunda çözülmüş kare (w, h = fotoğrafın GERÇEK boyu), ardından `upgraded` ile tam hâli.
+    preview = pyqtSignal(str, QImage, int, int, int)
     failed = pyqtSignal(str, str, int)
 
 
@@ -335,7 +481,10 @@ class VideoPosterWorker(QRunnable):
 _image_cache: collections.OrderedDict[tuple[str, float], tuple[QImage, int, int]] = collections.OrderedDict()
 _cache_lock = threading.Lock()
 _MAX_CACHE_ITEMS = 16
-_MAX_CACHE_BYTES = 512 * 1024 * 1024
+# Görüntüler artık ekranın biçiminde (piksel başına 4 bayt; eskiden opak fotoğraf 3 bayt) saklanıyor: aynı sayıda
+# fotoğraf (48-50 MP'de gösterilen + iki komşu) sığsın diye sınır 4/3 büyüdü. Gösterilen görüntü ekranla paylaşılır
+# (ayrı kopyası yok), yani gerçek bellek eskisinden fazla değil.
+_MAX_CACHE_BYTES = 512 * 4 // 3 * 1024 * 1024
 
 
 def path_key(path: Path | str) -> str:
@@ -451,30 +600,70 @@ def _await_prefetch(path: Path | str, timeout: float = 120.0) -> None:
         pending.wait(timeout)
 
 
+def is_decoding(path: Path | str) -> bool:
+    """Bu yol şu an arka planda (açılış ön-çözümü / komşu ön yüklemesi) çözülüyor mu? Dosyaya dokunmaz."""
+    with _cache_lock:
+        return path_key(path) in _inflight
+
+
+class LoadWant:
+    """Pencerenin şu an istediği yükleme jetonu (GUI yazar, işçiler okur). Ok tuşu basılı tutulurken arkada kalan
+    fotoğrafların işi atlanır: sıradakiler hiç başlamaz, hızlı karesi gösterilmiş olanın tam çözümü yapılmaz."""
+
+    __slots__ = ("token",)
+
+    def __init__(self) -> None:
+        self.token = 0
+
+
 class ImageLoadWorker(QRunnable):
-    def __init__(self, path: str, token: int) -> None:
+    def __init__(
+        self, path: str, token: int, want: LoadWant | None = None, fit: tuple[float, float, bool] | None = None
+    ) -> None:
         super().__init__()
         self.path = path
         self.token = token
+        self.want = want  # None: her zaman istenir (ön yükleme, testler)
+        self.fit = fit  # (genişlik, yükseklik, doldur) aygıt pikseli: büyük JPEG önce bu boyda gösterilir
         self.signals = ImageLoadSignals()
         self.setAutoDelete(True)
 
+    def _stale(self) -> bool:
+        return self.want is not None and self.token >= 0 and self.want.token != self.token
+
     def run(self) -> None:
+        if self.token < 0:
+            self._run_preload()
+            return
         try:
-            _await_prefetch(self.path)  # açılışta aynı görsel zaten çözülüyorsa onu bekle
+            _await_prefetch(self.path)  # açılışta / ön yüklemede aynı görsel zaten çözülüyorsa onu bekle
             cached = get_cached_image(self.path)
             if cached is not None:
                 qimg, w, h = cached
                 safe_emit(self.signals, "loaded", self.path, qimg, w, h, self.token)
                 return
+            if self._stale():
+                return  # kullanıcı başka fotoğrafa geçti: hiç çözülmez
 
             previewed = False
-            if self.token >= 0 and Path(self.path).suffix.lower() in RAW_EXTS:  # token<0: ön yükleme
+            suffix = Path(self.path).suffix.lower()
+            if self.token >= 0 and suffix in RAW_EXTS:  # token<0: ön yükleme
                 preview = extract_raw_preview(Path(self.path))
                 if preview is not None:
                     pq = pil_to_qimage(preview)
                     safe_emit(self.signals, "loaded", self.path, pq, preview.width, preview.height, self.token)
                     previewed = True
+            elif self.token >= 0 and self.fit is not None and suffix in QUICK_EXTS:
+                try:
+                    quick = load_pil_quick(Path(self.path), self.fit)
+                except Exception:  # noqa: BLE001 — hızlı kare olmazsa tam çözüm hatayı bildirir
+                    quick = None
+                if quick is not None:
+                    frame, (full_w, full_h) = quick
+                    safe_emit(self.signals, "preview", self.path, pil_to_qimage(frame), full_w, full_h, self.token)
+                    previewed = True
+            if previewed and self._stale():
+                return  # hızlı kare gösterildi, kullanıcı geçti: tam çözüm (RAW'da saniyeler) boşa yapılmaz
 
             pil = load_pil(Path(self.path))
             qimg = pil_to_qimage(pil)
@@ -486,3 +675,24 @@ class ImageLoadWorker(QRunnable):
             )
         except Exception as exc:  # noqa: BLE001 — kullanıcıya gösterilecek
             safe_emit(self.signals, "failed", self.path, str(exc), self.token)
+
+    def _run_preload(self) -> None:
+        """Komşu ön yüklemesi: çözüm sürerken yol `_inflight`'ta durur; o fotoğrafa geçilirse gösterim işçisi ikinci kez
+        çözmez, bunu bekler (eskiden ok tuşuna hızlı basınca aynı 24 MP iki kez çözülüyordu). Aynı yol için ikinci ön
+        yükleme hiçbir şey yapmaz."""
+        key = path_key(self.path)
+        with _cache_lock:
+            if key in _inflight:
+                return
+            done = _inflight[key] = threading.Event()
+        try:
+            if get_cached_image(self.path) is not None:
+                return
+            pil = load_pil(Path(self.path))
+            put_cached_image(self.path, pil_to_qimage(pil), pil.width, pil.height)
+        except Exception:  # noqa: BLE001 — gösterilirken yeniden denenir; hata orada kullanıcıya bildirilir
+            pass
+        finally:
+            with _cache_lock:
+                _inflight.pop(key, None)
+            done.set()

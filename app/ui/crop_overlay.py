@@ -51,11 +51,17 @@ class CropOverlay(QWidget):
 
     RATIOS = (("free", None), ("1:1", 1.0), ("4:3", 4 / 3), ("16:9", 16 / 9))
 
-    def __init__(self, canvas, labels: dict[str, str]) -> None:
+    def __init__(self, canvas, labels: dict[str, str], *, full_ok: bool = False) -> None:
         super().__init__(canvas.viewport())
+        # Pencerenin "boş yerden sürükleyerek taşı" filtresi bu adı tanır ve olayları çerçeveye bırakır (yoksa çerçeveyi
+        # sürüklemek pencereyi taşıyordu).
+        self.setObjectName("cropOverlay")
         self._canvas = canvas
         self._labels = labels
-        self._frac = (0.1, 0.1, 0.9, 0.9)
+        # Çerçeve tüm görüntüyle başlar; `full_ok` False ise (ayrı kırpma) tam çerçeve kaydedilemez: aynı resmin
+        # "kırpılmış" kopyası olurdu. Düzenleme oturumunda tam çerçeveyi uygulamak kırpmayı kaldırmaktır (izinli).
+        self._full_ok = full_ok
+        self._frac = (0.0, 0.0, 1.0, 1.0)
         self._ratio: float | None = None
         self._drag: str | None = None
         self._drag_start = QPointF()
@@ -108,8 +114,9 @@ class CropOverlay(QWidget):
         self.btn_save.setObjectName("cropSave")
         self.btn_save.setFixedHeight(28)
         self.btn_save.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.btn_save.clicked.connect(lambda: self.finished.emit(self._frac))
+        self.btn_save.clicked.connect(self.apply)
         row.addWidget(self.btn_save)
+        self._sync_save()
         self._place_bar()
         self.show()
         self.raise_()
@@ -132,7 +139,16 @@ class CropOverlay(QWidget):
     def set_frac(self, rect: tuple[float, float, float, float]) -> None:
         """Çerçeveyi verilen oranlara getirir (düzenleme oturumu: var olan kırpmadan başlar)."""
         self._frac = clamp_rect(tuple(float(v) for v in rect))
+        self._sync_save()
         self.update()
+
+    def is_full(self) -> bool:
+        l, t, r, b = self._frac
+        return l <= 1e-4 and t <= 1e-4 and r >= 1 - 1e-4 and b >= 1 - 1e-4
+
+    def _sync_save(self) -> None:
+        if hasattr(self, "btn_save"):
+            self.btn_save.setEnabled(self._full_ok or not self.is_full())
 
     def _rect_px(self) -> QRectF:
         ir = self.image_rect()
@@ -169,6 +185,7 @@ class CropOverlay(QWidget):
         eff = self._effective_ratio()
         if eff is not None:
             self._frac = fit_ratio(self._frac, eff, self.image_aspect())
+        self._sync_save()
         self.update()
 
     # ----------------------------------------------------------------- çizim
@@ -267,6 +284,7 @@ class CropOverlay(QWidget):
             if self._ratio is not None:
                 rect = self._apply_ratio_on_drag(rect, mode)
             self._frac = rect
+        self._sync_save()
         self.update()
         event.accept()
 
@@ -310,6 +328,8 @@ class CropOverlay(QWidget):
 
     def apply(self) -> None:
         """Çerçeveyi onayla (Enter / Uygula). Odak başka yerdeyken ana pencere de çağırır."""
+        if not self.btn_save.isEnabled():
+            return  # tam çerçeve, ayrı kırpma: kaydedilecek bir şey yok
         self.finished.emit(self._frac)
 
     def keyPressEvent(self, event) -> None:  # noqa: N802

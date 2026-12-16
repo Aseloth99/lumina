@@ -229,6 +229,77 @@ class StillActionsTest(_WindowCase):
         self.assertAlmostEqual(((r - l) * ov.image_aspect()) / (b - t), 4 / 3, places=2)
         ov.finished.emit(None)
 
+    def _send(self, widget, kind, pos) -> None:
+        """Gerçek yol: olay QApplication üzerinden gider (pencerenin uygulama geneli taşıma filtresi de görür)."""
+        from PyQt6.QtGui import QMouseEvent
+
+        move = kind == QMouseEvent.Type.MouseMove
+        release = kind == QMouseEvent.Type.MouseButtonRelease
+        button = Qt.MouseButton.NoButton if move else Qt.MouseButton.LeftButton
+        held = Qt.MouseButton.NoButton if release else Qt.MouseButton.LeftButton
+        ev = QMouseEvent(kind, QPointF(pos), QPointF(widget.mapToGlobal(pos)), button, held, Qt.KeyboardModifier.NoModifier)
+        QApplication.sendEvent(widget, ev)
+        QCoreApplication.processEvents()
+
+    def _real_drag(self, ov, start, delta) -> None:
+        from PyQt6.QtCore import QPoint
+        from PyQt6.QtGui import QMouseEvent
+
+        a = QPoint(int(start.x()), int(start.y()))
+        self._send(ov, QMouseEvent.Type.MouseButtonPress, a)
+        for i in range(1, 6):  # pencere taşıma 8 px sonra başlar: birkaç adımda sürükle
+            self._send(ov, QMouseEvent.Type.MouseMove, QPoint(a.x() + int(delta[0] * i / 5), a.y() + int(delta[1] * i / 5)))
+        self._send(ov, QMouseEvent.Type.MouseButtonRelease, QPoint(a.x() + int(delta[0]), a.y() + int(delta[1])))
+
+    def test_dragging_the_crop_frame_never_moves_the_window(self) -> None:
+        """Hata (1.2.0): kırpma çerçevesini taşımak ya da köşesinden büyütüp küçültmek pencereyi taşıyordu (pencerenin
+        "boş yerden sürükle" filtresi çerçeveyi fotoğrafın boş alanı sayıyordu). Olaylar gerçek yoldan gönderilir."""
+        w = self.win
+        dst = self._fresh("tasima.jpg")
+        shutil.copy(SAMPLE_JPG, dst)
+        self._open(dst)
+        self.assertTrue(wait(lambda: not w.canvas.pixmap_item.pixmap().isNull()))
+        if w.isMaximized() or w.isFullScreen():
+            w.showNormal()
+            QCoreApplication.processEvents()
+        w._start_crop()
+        ov = w._crop_overlay
+        self.addCleanup(lambda: w._crop_active and w._cancel_crop())
+        where = w.pos()
+        self._real_drag(ov, ov._rect_px().bottomRight(), (-80, -60))
+        shrunk = ov.frac()
+        self.assertLess(shrunk[2], 0.99, "köşe sürüklendi: çerçeve küçüldü")
+        self.assertLess(shrunk[3], 0.99)
+        self._real_drag(ov, ov._rect_px().center(), (40, 30))
+        moved = ov.frac()
+        self.assertGreater(moved[0], shrunk[0], "çerçeve taşındı")
+        self.assertAlmostEqual(moved[2] - moved[0], shrunk[2] - shrunk[0], places=3)
+        self.assertEqual(w.pos(), where, "pencere yerinde kaldı")
+        self.assertIsNone(getattr(w, "_move_origin", None))
+        self.assertIsNone(getattr(w, "_pending_move", None))
+
+    def test_crop_frame_starts_at_the_whole_picture(self) -> None:
+        """Çerçeve tüm görüntüyle başlar. Ayrı kırpmada tam çerçeve kaydedilemez (aynı resmin kopyası olurdu); çerçeve
+        değişince Kaydet açılır."""
+        w = self.win
+        dst = self._fresh("tam.jpg")
+        shutil.copy(SAMPLE_JPG, dst)
+        self._open(dst)
+        self.assertTrue(wait(lambda: not w.canvas.pixmap_item.pixmap().isNull()))
+        w._start_crop()
+        ov = w._crop_overlay
+        self.assertEqual(ov.frac(), (0.0, 0.0, 1.0, 1.0))
+        self.assertFalse(ov.btn_save.isEnabled())
+        QTest.keyClick(ov, Qt.Key.Key_Return)  # Enter da bir şey yazmaz, çerçeve açık kalır
+        self.assertTrue(w._crop_active)
+        ov._set_ratio(1.0)
+        self.assertTrue(ov.btn_save.isEnabled(), "kare oran çerçeveyi daralttı")
+        ov._set_ratio(None)
+        ov.set_frac((0.0, 0.0, 1.0, 1.0))
+        self.assertFalse(ov.btn_save.isEnabled())
+        ov.finished.emit(None)
+        self.assertEqual(sorted(p.name for p in dst.parent.iterdir()), ["tam.jpg"])
+
     def test_move_and_undo(self) -> None:
         w = self.win
         src = self._fresh("m.jpg")

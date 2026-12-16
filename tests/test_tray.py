@@ -707,6 +707,10 @@ class TextsAndSourceTest(unittest.TestCase):
             "from app.ui.main_window import MainWindow\n"
             "w = MainWindow()\n"
             "print(json.dumps({m: m in sys.modules for m in ('app.ui.tray', 'app.core.tray_owner')}))\n"
+            # Sonuç yazıldı: kapatılmamış pencereyle yorumlayıcı kapanışında Qt nesnelerinin yıkım sırası ara sıra
+            # 0xC0000005 veriyordu (denetlenen şeyle ilgisiz). Doğrudan çık.
+            "sys.stdout.flush()\n"
+            "os._exit(0)\n"
         )
         import json
 
