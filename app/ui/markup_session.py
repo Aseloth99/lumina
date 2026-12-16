@@ -157,7 +157,11 @@ class MarkupSessionMixin:
         self._markup_rotation = rotation
         self._markup_sig = self._markup_file_sig(path)
         self._markup_source_gone = False
-        overlay = MarkupOverlay(self.stage, base, self._markup_texts())
+        # Katman sahnenin yığınına (QStackedWidget) konur, sahneye değil: video yüzeyi yerel bir pencere olduğu için yığın
+        # da yerel penceredir ve sahnenin tamamını örter. Windows fareyi o yerel pencereye verir, Qt de olayı yalnızca
+        # onun içindeki widget'lara dağıtır: sahnenin doğrudan çocuğu olan katman görünse de tık ona hiç ulaşmazdı
+        # (1.3.0'da araç çubuğu ve çizim çalışmıyordu). Kırpma çerçevesi de aynı yığının içindedir (tuvalin çocuğu).
+        overlay = MarkupOverlay(self.stage.stack, base, self._markup_texts())
         overlay.cancel_requested.connect(self._markup_request_close)
         overlay.save_requested.connect(self._markup_save)
         overlay.copy_requested.connect(self._markup_copy)

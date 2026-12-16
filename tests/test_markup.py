@@ -425,6 +425,29 @@ class MarkupWindowTest(unittest.TestCase):
         return self.win._markup_overlay
 
     @staticmethod
+    def _covering_natives(widget) -> list:
+        """Widget'ı örten, onun atası olmayan görünür yerel pencereler. Windows fareyi imlecin altındaki en derin yerel
+        pencereye verir; Qt olayı yalnızca onun içindeki widget'lara dağıtır. Böyle bir pencere varsa tık widget'a hiç
+        ulaşmaz (1.3.0: katman sahnenin çocuğuydu, video yüzeyi yüzünden yerel olan yığın onu örtüyordu)."""
+        from PyQt6.QtCore import QRect
+        from PyQt6.QtWidgets import QWidget
+
+        def global_rect(x):
+            return QRect(x.mapToGlobal(QPoint(0, 0)), x.size())
+
+        area = global_rect(widget)
+        own = widget if widget.windowHandle() is not None else widget.nativeParentWidget()
+        found = []
+        for other in widget.window().findChildren(QWidget):
+            if other.windowHandle() is None or not other.isVisible() or other is own:
+                continue
+            if other.isAncestorOf(widget) or widget.isAncestorOf(other):
+                continue
+            if global_rect(other).intersects(area):
+                found.append(f"{type(other).__name__}:{other.objectName()}")
+        return found
+
+    @staticmethod
     def _send(overlay, kind, pos: QPointF, button, buttons, modifiers=Qt.KeyboardModifier.NoModifier) -> None:
         event = QMouseEvent(kind, pos, overlay.mapToGlobal(pos), button, buttons, modifiers)
         QApplication.sendEvent(overlay, event)
@@ -454,6 +477,17 @@ class MarkupWindowTest(unittest.TestCase):
         return c.red(), c.green(), c.blue()
 
     # ---------------------------------------------------------------- aç / kapat
+
+    def test_overlay_reachable_by_real_mouse(self) -> None:
+        """Katmanı ve araç çubuğunu örten yerel pencere yok: gerçek tık onlara ulaşır (testler olayı widget'a doğrudan
+        yolladığı için bunu ancak bu yapı denetimi yakalar)."""
+        w = self.win
+        w.player.widget.winId()  # uygulamadaki gibi: video yüzeyi yerel pencere (mpv'siz kopyada da) -> ataları da yerel
+        overlay = self._start(self._folder("ulas.jpg")[0])
+        self.assertIsNotNone(w.stage.stack.windowHandle(), "yığın yerel değil: denetim anlamsız")
+        self.assertEqual(self._covering_natives(overlay), [])
+        self.assertEqual(self._covering_natives(overlay.toolbar.btn_save), [])
+
     def test_p_opens_markup_and_escape_closes_without_asking_when_empty(self) -> None:
         w = self.win
         (a,) = self._folder("a.jpg")
