@@ -72,6 +72,7 @@ def pump(cond, timeout: float = 15.0) -> bool:
 
 class _Handler(http.server.BaseHTTPRequestHandler):
     slow = False
+    stall = None  # threading.Event: ilk parçadan sonra bu olay gelene dek (en çok 10 sn) bekler (pencere kapanırken süren indirme)
     hits = 0  # indirme isteği sayısı (aynı paket yeniden indirilmedi mi)
 
     def log_message(self, *args) -> None:
@@ -88,7 +89,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(ZIP)))
         self.end_headers()
         try:
-            if _Handler.slow:
+            if _Handler.stall is not None:
+                self.wfile.write(ZIP[:256])
+                self.wfile.flush()
+                _Handler.stall.wait(10)
+                self.wfile.write(ZIP[256:])
+            elif _Handler.slow:
                 for i in range(0, len(ZIP), 2048):
                     self.wfile.write(ZIP[i:i + 2048])
                     self.wfile.flush()
@@ -121,6 +127,7 @@ class FlowTest(unittest.TestCase):
         from app.resources import locales
 
         _Handler.slow = False
+        _Handler.stall = None
         _Handler.hits = 0
         settings = make_settings()
         for key in ("last_update_check", "declined_update_version", "update_ready"):
@@ -252,7 +259,225 @@ class FlowTest(unittest.TestCase):
         self.assertTrue(pump(lambda: self.spawn.called, 20), dialog.error_label.text())
         self.assertEqual(self.read(self.exe), NEW_EXE)
 
-    def test_closing_the_window_while_downloading_cancels_without_installing(self):
+    def _start_then_close(self, service):
+        service.open_pending()
+        dialog = service.dialog
+        dialog.update_btn.click()
+        self.assertTrue(pump(lambda: service._thread is not None and service._thread.isRunning()))
+        time.sleep(0.2)
+        self.assertFalse(dialog.background_hint.isHidden())
+        dialog.reject()  # Esc / X
+        self.assertIsNone(service.dialog)
+        return dialog
+
+    def test_closing_the_window_while_downloading_finishes_it_without_restarting_the_app(self):
+        # Kullanıcı: "güncelleme penceresini kapattığımda indirme kesiliyor". Artık sürer; bitince uygulama habersiz yeniden
+        # başlamaz: hazır paket + bildirim ("Şimdi Güncelle"). Otomatik kurulum kapalı olsa da (kullanıcı istedi).
+        _Handler.slow = True
+        service = self.service(auto=False)
+        self.offer(service)
+        ready: list[str] = []
+        service.update_ready.connect(ready.append)
+        self._start_then_close(service)
+        self.assertTrue(pump(lambda: ready == [NEWER], 30), "indirme bitmedi")
+        self.assertFalse(self.spawn.called, "kendiliğinden yeniden başlamaz")
+        self.assertEqual(self.read(self.exe), self.old)
+        self.assertEqual(_Handler.hits, 1)
+        service.install_ready_now()  # bildirimdeki "Şimdi Güncelle"
+        self.assertTrue(pump(lambda: self.spawn.called, 20))
+        self.assertEqual(self.read(self.exe), NEW_EXE)
+        self.assertEqual(_Handler.hits, 1, "hazır paket yeniden indirilmedi")
+
+    def test_a_closed_window_download_is_installed_on_exit_even_without_auto_install(self):
+        _Handler.slow = True
+        service = self.service(auto=False)
+        self.offer(service)
+        make_settings_value = __import__("app.core.settings_store", fromlist=["make_settings"]).make_settings
+        make_settings_value().setValue("declined_update_version", NEWER)  # önce "Daha Sonra" demişti, sonra fikir değiştirdi
+        self._start_then_close(service)
+        service.shutdown()  # indirme sürerken son pencere kapandı: biter, çıkışta kurulur
+        self.assertEqual(self.read(self.exe), NEW_EXE)
+        self.assertFalse(self.spawn.called, "çıkışta kurulumda yeniden başlatma yok")
+        self.assertEqual(_Handler.hits, 1)
+
+    def test_reopening_the_window_joins_the_running_download(self):
+        _Handler.slow = True
+        service = self.service(auto=False)
+        self.offer(service)
+        self._start_then_close(service)
+        service.open_pending()
+        dialog = service.dialog
+        self.assertEqual(dialog.state, "downloading", "yeniden açılan pencere ilerlemeyi gösterir")
+        self.assertTrue(pump(lambda: self.spawn.called, 30), "pencere açıkken biterse kurulur (Şimdi Güncelle demişti)")
+        self.assertEqual(_Handler.hits, 1)
+
+    def test_an_unverifiable_closed_window_download_is_reported_not_silently_dropped(self):
+        _Handler.slow = True
+        service = self.service(auto=False)
+        self.offer(service, checksum="")
+        from app.core.settings_store import make_settings
+        from app.ui.updates import FAIL_TOLD_KEY
+
+        make_settings().setValue(FAIL_TOLD_KEY, NEWER)  # bu sürüm için bildirim önceden gösterilmiş: istenen indirmede yine çıkar
+        failed: list = []
+        service.silent_failed.connect(lambda v, r: failed.append(v))
+        self._start_then_close(service)
+        self.assertTrue(pump(lambda: service.silent_failure() is not None, 30), f"hata kaydı yok; job={service._job}")
+        self.assertEqual(failed, [NEWER], "bildirim: Güncelleme kurulamadı + Tekrar Dene")
+        self.assertIsNone(service._ready, "doğrulanamayan paket sorulmadan kurulmaz")
+        self.assertFalse(self.spawn.called)
+
+    def test_cancel_landing_while_the_finished_download_is_still_queued_keeps_nothing(self):
+        # Yarış: indirme bitti, "tamamlandı" sinyali kuyrukta; kullanıcı tam o an İptal'e bastı.
+        service = self.service(auto=False)
+        self.offer(service)
+        service.open_pending()
+        dialog = service.dialog
+        ready: list = []
+        service.update_ready.connect(ready.append)
+        seen: list = []
+
+        def cancel_first(path):  # kullanıcının tıklaması, kuyruktaki "tamamlandı" sinyalinden hemen önce işlendi
+            # İşçi iş parçacığı henüz bitmemiş görünür: iptal yalnızca bayrak koyar, dosya diskte kalır
+            # (Yuvada assert yok: Qt yuvasındaki istisna süreci düşürür; sonuçlar kaydedilip dışarıda denetlenir.)
+            with mock.patch.object(service._thread, "isRunning", return_value=True):
+                dialog.cancel_btn.click()
+            on_disk = os.path.exists(path)
+            service._on_complete(path)
+            seen.append((path, on_disk, service._ready))
+
+        service.installer.download_complete.disconnect(service._on_complete)
+        service.installer.download_complete.connect(cancel_first)
+        dialog.update_btn.click()
+        self.assertTrue(pump(lambda: bool(seen), 20))
+        path, on_disk, ready_after = seen[0]
+        self.assertTrue(on_disk, "iptal anında paket diskteydi (yarışın zor yolu)")
+        self.assertIsNone(ready_after, "iptal edilen paket hazır sayılmaz")
+        pump(lambda: False, 0.2)
+        self.assertEqual(ready, [], "iptal edilen indirme için 'indirildi' bildirimi yok")
+        self.assertIsNone(service._ready)
+        self.assertFalse(os.path.exists(path), "paket silindi")
+        service.shutdown()
+        self.assertEqual(self.read(self.exe), self.old, "kapanışta kurulmadı")
+        self.assertFalse(self.spawn.called)
+
+    def _ready_after_close(self, service):
+        ready: list = []
+        service.update_ready.connect(ready.append)
+        self._start_then_close(service)
+        self.assertTrue(pump(lambda: ready == [NEWER], 30))
+        return ready
+
+    def test_closing_the_idle_window_over_a_requested_package_is_not_later(self):
+        # Bildirim "Lumina kapanınca kurulur" dedi; kullanıcı ↑ ile notlara bakıp X ile kapattı: paket silinmez, kurulur.
+        _Handler.slow = True
+        service = self.service(auto=False)
+        self.offer(service)
+        self._ready_after_close(service)
+        service.open_pending()
+        dialog = service.dialog
+        self.assertFalse(dialog.background_hint.isHidden(), "pencere paketin indirildiğini söyler")
+        self.assertIn("kapanınca kurulur", dialog.background_hint.text())
+        dialog.reject()  # Esc / X
+        service.shutdown()
+        self.assertEqual(self.read(self.exe), NEW_EXE)
+        self.assertFalse(self.spawn.called)
+
+    def test_toast_update_now_with_the_window_already_open_installs(self):
+        _Handler.slow = True
+        service = self.service(auto=False)
+        self.offer(service)
+        self._ready_after_close(service)
+        service.open_pending()  # kullanıcı ↑ ile pencereyi açtı (boşta)
+        service.install_ready_now()  # sonra bildirimdeki "Şimdi Güncelle"
+        self.assertTrue(pump(lambda: self.spawn.called, 20), "açık pencere öne gelmekle kalmaz, kurar")
+        self.assertEqual(_Handler.hits, 1)
+
+    def test_a_requested_package_survives_a_killed_session(self):
+        # İstek yalnızca bellekte olsaydı: süreç öldürülünce sonraki oturum (otomatik kurulum kapalı) paketi hiç kurmazdı.
+        _Handler.slow = True
+        first = self.service(auto=False)
+        self.offer(first)
+        self._ready_after_close(first)
+        second = self.service(auto=False)  # süreç öldürüldü; yeni oturum kaydı okur
+        second._restore_ready()
+        self.assertIsNotNone(second._ready)
+        self.assertTrue(second._ready.requested)
+        second.shutdown()
+        self.assertEqual(self.read(self.exe), NEW_EXE)
+
+    def test_update_now_right_after_cancel_restarts_instead_of_hanging(self):
+        # İptal edilen indirme henüz bitmeden yeniden "Şimdi Güncelle": eskiden ona katılıp "indiriliyor"da takılıyordu.
+        _Handler.slow = True
+        service = self.service(auto=False)
+        self.offer(service)
+        service.open_pending()
+        dialog = service.dialog
+        dialog.update_btn.click()
+        self.assertTrue(pump(lambda: service._thread is not None and service._thread.isRunning()))
+        dialog.cancel_btn.click()
+        service.open_pending()
+        again = service.dialog
+        with mock.patch.object(service._thread, "isRunning", return_value=True):  # iptal edilen iş henüz bitmedi
+            again.update_btn.click()
+        self.assertTrue(pump(lambda: self.spawn.called, 30), f"yeniden başlamadı; durum={again.state}")
+        self.assertEqual(self.read(self.exe), NEW_EXE)
+        self.assertEqual(_Handler.hits, 2)
+
+    def test_a_newer_version_during_a_requested_background_download_keeps_the_request(self):
+        _Handler.slow = True
+        service = self.service(auto=False)
+        self.offer(service)
+        ready: list = []
+        service.update_ready.connect(ready.append)
+        self._start_then_close(service)
+        newest = NEWER + "1"  # (yama numarasına basamak eklenir: daha yeni)
+        service._on_available(newest, self.url, "<p>daha yeni</p>", False, len(ZIP), SHA)
+        self.assertTrue(pump(lambda: ready == [newest], 30), f"istek yeni sürüme geçmedi: {ready}")
+        self.assertEqual(service._ready.version, newest)
+        service.shutdown()
+        self.assertEqual(self.read(self.exe), NEW_EXE)
+
+    def test_an_unverifiable_requested_download_does_not_keep_lumina_alive_after_the_last_window(self):
+        stall = _Handler.stall = threading.Event()  # indirme kapanış anında hâlâ sürüyor
+        service = self.service(auto=False)
+        self.offer(service, checksum="")
+        self._start_then_close(service)
+        thread = service._thread
+        try:
+            started = time.monotonic()
+            service.shutdown()
+            took = time.monotonic() - started
+        finally:
+            stall.set()  # sunucu kalanı gönderir; iş parçacığı iptali görüp kendi dosyasını siler
+            thread.wait(5000)
+        self.assertLess(took, 4.5, "sorulmadan kurulamayacak paket için (10 sn) beklenmez")
+        self.assertEqual(self.read(self.exe), self.old)
+
+    def test_a_requested_download_still_running_at_exit_is_finished_and_installed(self):
+        # (Karşılaştırma: doğrulanabilen istenmiş indirme için kapanışta beklenir.)
+        stall = _Handler.stall = threading.Event()
+        service = self.service(auto=False)
+        self.offer(service)
+        self._start_then_close(service)
+        threading.Timer(1.0, stall.set).start()
+        service.shutdown()
+        self.assertEqual(self.read(self.exe), NEW_EXE)
+
+    def test_later_after_a_closed_window_download_means_later(self):
+        _Handler.slow = True
+        service = self.service(auto=False)
+        self.offer(service)
+        ready: list = []
+        service.update_ready.connect(ready.append)
+        self._start_then_close(service)
+        self.assertTrue(pump(lambda: ready == [NEWER], 30))
+        service.open_pending()
+        service.dialog.later_btn.click()  # fikrini değiştirdi
+        service.shutdown()
+        self.assertEqual(self.read(self.exe), self.old, "'Daha Sonra' sonrası kapanışta kurulmaz")
+
+    def test_the_cancel_button_while_downloading_cancels_without_installing(self):
         _Handler.slow = True
         service = self.service(auto=False)
         self.offer(service)
@@ -261,7 +486,7 @@ class FlowTest(unittest.TestCase):
         dialog.update_btn.click()
         self.assertTrue(pump(lambda: service._thread is not None and service._thread.isRunning()))
         time.sleep(0.2)
-        dialog.reject()  # Esc / X
+        dialog.cancel_btn.click()
         self.assertTrue(pump(lambda: service._thread is None or not service._thread.isRunning(), 20))
         pump(lambda: False, 0.3)
         self.assertFalse(self.spawn.called, "iptal edilen indirme uygulamayı habersiz yeniden başlatmaz")

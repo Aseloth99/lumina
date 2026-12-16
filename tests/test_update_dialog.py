@@ -48,6 +48,7 @@ class DialogTest(unittest.TestCase):
         dialog.install_confirmed.connect(lambda: self.events.append("confirmed"))
         dialog.update_deferred.connect(lambda: self.events.append("deferred"))
         dialog.update_cancelled.connect(lambda: self.events.append("cancelled"))
+        dialog.update_backgrounded.connect(lambda: self.events.append("backgrounded"))
         return dialog
 
     @staticmethod
@@ -189,25 +190,39 @@ class DialogTest(unittest.TestCase):
         dialog.show_install_complete()  # (açılır kutu çağrısı AssertionError verirdi)
 
     # ---- kapatma
-    def test_escape_while_downloading_cancels_the_download_and_closes(self):
+    def test_escape_while_downloading_keeps_the_download_going_and_closes(self):
+        # Kullanıcı pencereyi kapatınca indirmenin kesildiğini fark etti: Esc / X artık iptal değil, indirme arka planda sürer.
         dialog = self.shown(self.make())
         dialog.update_btn.click()
         QTest.keyClick(dialog, Qt.Key.Key_Escape)
-        self.assertEqual(self.events, ["accepted", "cancelled"])
+        self.assertEqual(self.events, ["accepted", "backgrounded"])
         self.assertFalse(dialog.isVisible())
         self.assertFalse(dialog.is_downloading)
 
-    def test_close_button_while_downloading_cancels_too_and_cancel_button_closes(self):
+    def test_close_button_while_downloading_keeps_it_going_only_cancel_cancels(self):
         dialog = self.shown(self.make())
         dialog.update_btn.click()
         dialog.close()  # başlıktaki X
-        self.assertEqual(self.events, ["accepted", "cancelled"])
+        self.assertEqual(self.events, ["accepted", "backgrounded"])
         self.assertFalse(dialog.isVisible())
         dialog = self.shown(self.make())
         dialog.update_btn.click()
         dialog.cancel_btn.click()
         self.assertEqual(self.events, ["accepted", "cancelled"])
         self.assertFalse(dialog.isVisible())
+
+    def test_the_window_says_it_can_be_closed_only_while_downloading(self):
+        dialog = self.shown(self.make())
+        self.assertTrue(dialog.background_hint.isHidden())
+        dialog.update_btn.click()
+        self.assertFalse(dialog.background_hint.isHidden())
+        self.assertIn("kapatabilirsiniz", dialog.background_hint.text())
+        for step in (dialog.show_download_complete, lambda: dialog.show_error("ağ"), dialog.show_unverified,
+                     dialog.show_installing_state):
+            dialog._show_downloading_state()
+            step()
+            self.assertTrue(dialog.background_hint.isHidden(), step)
+        dialog.allow_close()
 
     def test_later_and_escape_when_idle_defer_once(self):
         dialog = self.shown(self.make())

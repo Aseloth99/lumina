@@ -2,7 +2,8 @@
 
 Durumlar: boşta (sürüm, boyut, notlar; Daha sonra / Şimdi güncelle) → indiriliyor (ilerleme + hız + İptal) → kuruluyor
 → uygulama yeniden başlar. Hata olursa pencere AÇIK kalır: satır içi kırmızımsı iletiyle birlikte "Tekrar dene"
-(güncelleme hatalarında açılır kutu YOK). İndirme sürerken Esc/X indirmeyi iptal edip kapatır.
+(güncelleme hatalarında açılır kutu YOK). İndirme sürerken Esc/X pencereyi kapatır, indirme arka planda sürer; yalnızca
+İptal düğmesi indirmeyi durdurur.
 
 Pencere çerçevesi (özel üst çubuk, 12 px köşe, vurgu çizgisi) `ChromeDialog` tabanından gelir; içerik `body_host` içindedir.
 """
@@ -45,7 +46,10 @@ class UpdateDialog(ChromeDialog):
     update_accepted = pyqtSignal()  # "Şimdi güncelle" ve "Tekrar dene"
     install_confirmed = pyqtSignal()  # doğrulanamayan paket için "Yine de kur"
     update_deferred = pyqtSignal()
-    update_cancelled = pyqtSignal()  # indirme iptal edildi (düğme, Esc ya da X)
+    update_cancelled = pyqtSignal()  # indirme iptal edildi (yalnızca İptal düğmesi)
+    # İndirme sürerken pencere kapatıldı (Esc ya da X): indirme arka planda sürer. Eskiden bu da iptal sayılıyordu; kullanıcı
+    # pencereyi kapatınca indirmenin kesildiğini fark etti.
+    update_backgrounded = pyqtSignal()
 
     def __init__(self, version: str, release_notes: str, is_mandatory: bool = False, parent=None, *, size: int = 0,
                  lang: str | None = None):
@@ -59,6 +63,8 @@ class UpdateDialog(ChromeDialog):
         self.is_installing = False
         self._state = "idle"  # idle | downloading | unverified | installing | error
         self._allow_close = False
+        self._cancel_requested = False
+        self.later_clicked = False  # "Daha Sonra" düğmesi (Esc/X değil): hazır, istenmiş paket yalnızca bununla ertelenir
         self._theme = "dark"
         self.setWindowTitle(self._t("update_available_title"))
         self.setMinimumWidth(520)
@@ -138,6 +144,13 @@ class UpdateDialog(ChromeDialog):
         self.progress_label.setWordWrap(True)
         layout.addWidget(self.progress_label)
 
+        self.background_hint = QLabel(self._t("update_background_hint"))
+        self.background_hint.setObjectName("updateHint")
+        self.background_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.background_hint.setWordWrap(True)
+        self.background_hint.setVisible(False)  # yalnızca indirme sürerken
+        layout.addWidget(self.background_hint)
+
         self.status_label = QLabel()
         self.status_label.setVisible(False)
         self.status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -192,10 +205,18 @@ class UpdateDialog(ChromeDialog):
 
     def _on_later(self) -> None:
         if not self.is_downloading and not self.is_installing:
+            self.later_clicked = True
             self.reject()
+
+    def show_ready_note(self) -> None:
+        """Paket zaten indirildi (kullanıcı istemişti): boşta durumda "Lumina kapanınca kurulur" satırı."""
+        self.background_hint.setText(self._t("update_ready_note"))
+        self.background_hint.setVisible(True)
+        self._fit()
 
     def _on_cancel(self) -> None:
         if self.is_downloading:
+            self._cancel_requested = True
             self.reject()  # indirmeyi iptal eder ve kapatır (onay sorusu yok)
 
     def reject(self) -> None:
@@ -203,7 +224,11 @@ class UpdateDialog(ChromeDialog):
             return  # kurulum sürerken kapatılamaz (yarım kalmış değiştirme olmasın)
         if self.is_downloading:
             self.is_downloading = False
-            self.update_cancelled.emit()  # arka planda sürüp pencere kapanınca uygulamayı habersiz yeniden başlatmasın
+            if self._cancel_requested:
+                self.update_cancelled.emit()
+            else:
+                # Esc / X: indirme arka planda sürer; bitince uygulama habersiz yeniden başlamaz (hazır paket, kapanışta kurulur)
+                self.update_backgrounded.emit()
         elif not self.is_mandatory and not self.is_installing:
             self.update_deferred.emit()
         super().reject()
@@ -234,7 +259,12 @@ class UpdateDialog(ChromeDialog):
         self.error_label.setText(text)
         self.error_label.setVisible(True)
 
+    def show_downloading_state(self) -> None:
+        """Arka planda süren indirmeye katılan pencere (yeniden açıldı): ilerleme buradan sürer."""
+        self._show_downloading_state()
+
     def _show_downloading_state(self) -> None:
+        self._cancel_requested = False
         self.is_downloading = True
         self.is_installing = False
         self.error_label.setVisible(False)
@@ -246,6 +276,8 @@ class UpdateDialog(ChromeDialog):
         self.progress_bar.setValue(0)
         self.progress_label.setVisible(True)
         self.progress_label.setText(self._t("update_downloading"))
+        self.background_hint.setText(self._t("update_background_hint"))
+        self.background_hint.setVisible(True)
         self._set_state("downloading")
 
     def update_download_progress(self, downloaded: int, total: int, speed_mbps: float) -> None:
@@ -266,6 +298,7 @@ class UpdateDialog(ChromeDialog):
 
     def show_download_complete(self) -> None:
         self.is_downloading = False
+        self.background_hint.setVisible(False)
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(100)
         self.progress_label.setText(self._t("update_download_done"))
@@ -274,6 +307,7 @@ class UpdateDialog(ChromeDialog):
     def show_installing_state(self) -> None:
         self.is_installing = True
         self.is_downloading = False
+        self.background_hint.setVisible(False)
         self.error_label.setVisible(False)
         self.progress_bar.setVisible(False)
         self.progress_label.setVisible(False)
@@ -290,6 +324,7 @@ class UpdateDialog(ChromeDialog):
     def show_error(self, message: str) -> None:
         """Satır içi hata: pencere açık kalır; birincil düğme "Tekrar dene" olur."""
         self.is_downloading = False
+        self.background_hint.setVisible(False)
         self.is_installing = False
         self.progress_bar.setVisible(False)
         self.progress_label.setVisible(False)
@@ -305,6 +340,7 @@ class UpdateDialog(ChromeDialog):
     def show_unverified(self) -> None:
         """Sunucu sağlama toplamı vermedi: açılır kutu yerine satır içi uyarı + "Yine de kur"."""
         self.is_downloading = False
+        self.background_hint.setVisible(False)
         self.is_installing = False
         self.progress_bar.setVisible(False)
         self.progress_label.setVisible(False)

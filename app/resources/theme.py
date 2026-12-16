@@ -1125,7 +1125,7 @@ def dialog_stylesheet(theme: str, accent: str | None = None) -> str:
             border-radius: 6px;
             border: 1px solid {edge};
         }}
-        QLabel#updateSize {{ color: {p['text_muted']}; }}
+        QLabel#updateSize, QLabel#updateHint {{ color: {p['text_muted']}; }}
         QTextEdit {{
             background-color: {p['sunken']};
             color: {p['text']};

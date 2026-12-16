@@ -101,6 +101,15 @@ class _Ready:
     checksum: str
     size: int = 0
     mandatory: bool = False
+    requested: bool = False  # kullanıcı "Şimdi Güncelle" dedi: otomatik kurulum kapalı olsa da kapanışta kurulur
+
+
+def _verifiable(checksum) -> bool:
+    """Sunucu geçerli bir SHA-256 verdi mi (yoksa paket sorulmadan kurulmaz)."""
+    try:
+        return normalize_checksum(checksum) is not None
+    except ValueError:
+        return False
 
 
 def _is_packaged() -> bool:
@@ -136,6 +145,8 @@ class UpdateService(QObject):
     manual_result = pyqtSignal(str, str, str)
     # (sürüm, neden) — sessiz güncelleme başarısız oldu: pencereler kısa bir bildirim gösterir (sürüm başına bir kez)
     silent_failed = pyqtSignal(str, str)
+    # (sürüm) — kullanıcının başlattığı, penceresi kapatılan indirme bitti: kısa bildirim + "Şimdi Güncelle"
+    update_ready = pyqtSignal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -145,8 +156,13 @@ class UpdateService(QObject):
         self._dialog_parent = None
         self._pending: Optional[dict] = None
         self._thread: Optional[_DownloadThread] = None
-        self._job: Optional[dict] = None  # çalışan indirme: {"version", "checksum", "silent"}
+        self._job: Optional[dict] = None  # çalışan indirme: {"version", "checksum", "silent", "requested"}
+        # Kullanıcının "Şimdi Güncelle" dediği sürüm: penceresi kapatılsa da indirilir ve (otomatik kurulum kapalı olsa da)
+        # kapanışta kurulur.
+        self._requested_version = ""
         self._restart_silent = False  # çalışan indirme daha yeni bir sürüm yüzünden iptal edildi: bitince yenisi başlasın
+        # Bitmekte olan (iptal edilmiş / eskimiş) indirme sürerken kullanıcı yeniden istedi: o bitince istenmiş indirme başlar
+        self._restart_requested = False
         self._ready: Optional[_Ready] = None  # sessizce indirilip doğrulanmış; Lumina kapanınca kurulur
         self._installing = False  # elle kurulum (iş parçacığı) sürüyor
         self._installing_on_exit = False
@@ -205,16 +221,32 @@ class UpdateService(QObject):
     def _silent_download_running(self) -> bool:
         return self._thread is not None and self._thread.isRunning() and bool((self._job or {}).get("silent"))
 
+    def _requested_running(self) -> bool:
+        return self._thread is not None and self._thread.isRunning() and bool((self._job or {}).get("requested"))
+
+    def _requested(self, version: str, ready: Optional[_Ready] = None) -> bool:
+        """Kullanıcı bu sürüm için "Şimdi Güncelle" dedi (bu oturumda ya da hazır paketin kaydında): kurulum otomatik kurulum
+        ayarından bağımsız (paketlenmiş exe şart)."""
+        asked = bool(version) and (version == self._requested_version or bool(ready is not None and ready.requested))
+        return asked and _is_packaged() and supports_auto_install()
+
+    def _ready_requested(self) -> bool:
+        ready = self._ready
+        return bool(ready is not None and ready.version == self._pending_version() and os.path.exists(ready.path)
+                    and (ready.requested or ready.version == self._requested_version))
+
     def _finish_in_background(self) -> None:
         """Son pencere kapandı ama sessiz güncelleme yarımda: süreç PENCERESİZ (tepsi simgesi de kalkar) indirmeyi bitirir,
         sonra çıkışta kurar. Lumina kısa açılıp kapanan bir görüntüleyici; eskiden ~20 sn'lik indirme her kapanışta iptal olup
         sonraki açılışta sıfırdan başlıyordu, güncelleme hiç kurulmuyordu. Yalnızca Qt'nin kuyruktaki sinyalleri işlenir
         (pencere/zamanlayıcı olayları değil); denetim için en çok LINGER_CHECK_MS, indirme için LINGER_DOWNLOAD_MS beklenir."""
-        if not self._silent_allowed(bool((self._pending or {}).get("mandatory"))):
+        if not (self._silent_allowed(bool((self._pending or {}).get("mandatory"))) or self._requested_running()):
             return
         worker = getattr(self.checker, "_worker", None)
         if not ((worker is not None and worker.isRunning()) or self._silent_download_running()):
             return
+        if self._silent_download_running() and not _verifiable((self._job or {}).get("checksum")):
+            return  # doğrulanamayan paket sorulmadan kurulmaz: onun için pencereler kapandıktan sonra beklenmez
         _log.info("Güncelleme arka planda tamamlanıyor (pencere kapalı)")
         tray = getattr(QApplication.instance(), "_lumina_tray", None)
         if tray is not None:
@@ -322,7 +354,7 @@ class UpdateService(QObject):
             _log.info("Kullanıcı bu güncellemeyi erteledi: çıkışta kurulmayacak")
             self._clear_ready(delete=True)
             return
-        if not self._silent_allowed(ready.mandatory):
+        if not (self._silent_allowed(ready.mandatory) or self._requested(ready.version, ready)):
             return
         if not self._still_newer(ready.version):
             self._clear_ready(delete=True)
@@ -355,12 +387,16 @@ class UpdateService(QObject):
             return failure
         return None
 
-    def _note_silent_failure(self, version: str, reason: str) -> None:
+    def _note_silent_failure(self, version: str, reason: str, force: bool = False) -> None:
         """Pencerelerin ↑ düğmesi / Ayarlar satırı hatayı gösterir; bildirim (toast) sürüm başına yalnızca bir kez çıkar:
         Lumina kısa açılıp kapanan bir görüntüleyici, aynı hata her açılışta yinelenmemeli."""
         version = str(version)
         self._silent_failure = (version, str(reason or ""))
         self._sync_windows()
+        if force:
+            # Kullanıcının istediği (penceresi kapatılan) indirme: bildirim sürüm başına bir kez sınırına takılmaz
+            self.silent_failed.emit(version, str(reason or ""))
+            return
         try:
             settings = make_settings()
             if str(settings.value(FAIL_TOLD_KEY, "") or "") == version:
@@ -424,13 +460,14 @@ class UpdateService(QObject):
         return not (skipped and skipped.lstrip("vV") == version)
 
     # ------------------------------------------------------------------ hazır paketin kalıcı kaydı
-    def _set_ready(self, path: str, version: str, checksum: str, mandatory: bool, persist: bool = True) -> None:
+    def _set_ready(self, path: str, version: str, checksum: str, mandatory: bool, persist: bool = True,
+                   requested: bool = False) -> None:
         """`persist=False`: yalnızca bellekte (bu oturum); kalıcı kayıt yok, süreç bitince bayat paket süpürmesi dosyayı temizler."""
         try:
             size = os.path.getsize(path)
         except OSError:
             return
-        self._ready = _Ready(path, version, checksum, size, mandatory)
+        self._ready = _Ready(path, version, checksum, size, mandatory, bool(requested))
         self.installer.keep_package = path
         if not persist or self._is_declined(version, mandatory):
             return  # reddedilen sürümün paketi bir sonraki açılışa taşınmaz
@@ -463,6 +500,7 @@ class UpdateService(QObject):
                 checksum=str(data["checksum"]),
                 size=int(data.get("size", 0)),
                 mandatory=bool(data.get("mandatory", False)),
+                requested=bool(data.get("requested", False)),
             )
             ok = (
                 _is_our_package(ready.path)
@@ -541,7 +579,15 @@ class UpdateService(QObject):
         if self._ready is not None and self._ready.version != version:
             self._clear_ready(delete=True)
         if self._thread is not None and self._thread.isRunning() and (self._job or {}).get("version") != version:
-            self._restart_silent = True
+            job = self._job or {}
+            if job.get("requested") and not job.get("cancelled"):
+                # Kullanıcı eski sürümü istemişti: istek yeni sürüme geçer (otomatik kurulum kapalıyken kaybolmasın)
+                self._restart_requested = True
+                self._requested_version = version
+            else:
+                self._restart_silent = True
+            if self._job is not None:
+                self._job["cancelled"] = True  # eskiyen paket kurulmaz, "indirildi" bildirimi de çıkmaz
             self.installer.cancel_download()
         if self._silent_failure is not None and self._silent_failure[0] != version:
             self._silent_failure = None  # eski sürümün hatası yeni sürümü ilgilendirmez
@@ -550,11 +596,14 @@ class UpdateService(QObject):
         self._maybe_silent_download()
 
     # ------------------------------------------------------------------ indirme
-    def _begin_download(self, silent: bool = False) -> None:
+    def _begin_download(self, silent: bool = False, requested: Optional[bool] = None) -> None:
         pending = self._pending
         if not pending:
             return
-        self._job = {"version": str(pending["version"]), "checksum": pending["checksum"] or "", "silent": bool(silent)}
+        self._job = {
+            "version": str(pending["version"]), "checksum": pending["checksum"] or "", "silent": bool(silent),
+            "requested": (not silent) if requested is None else bool(requested),
+        }
         # Elle indirmede de kilit tutulur (başka pencerelerin sessiz indirmesi yinelenmesin); alınamazsa kullanıcı beklemez, indirir.
         self._download_lock.try_acquire()
         thread = _DownloadThread(self.installer, pending["url"], pending["size"], pending["checksum"])
@@ -567,6 +616,13 @@ class UpdateService(QObject):
             return
         self._job = None
         self._download_lock.release()  # indirme bitti (başarılı/başarısız/iptal): diğer pencereler denetleyebilir
+        if self._restart_requested:
+            self._restart_requested = False
+            self._restart_silent = False
+            if self._pending and not self._installing:
+                # Pencere açıksa ilerleme orada sürer ve bitince kurulur; kapalıysa hazır paket + bildirim
+                self._begin_download(silent=self.dialog is None, requested=True)
+            return
         if self._restart_silent:
             self._restart_silent = False
             self._maybe_silent_download()
@@ -586,13 +642,20 @@ class UpdateService(QObject):
             return
         self._clear_silent_failure()  # kullanıcı elle deniyor: sonuç artık pencerede (satır içi) görünür
         version = self._pending_version()
+        self._requested_version = version
+        self._forget_declined(version)  # önce "Daha Sonra" denmiş olabilir: artık istendi (kapanışta kurulum bunu sorar)
         ready = self._ready
         if ready is not None and ready.version == version and os.path.exists(ready.path):
             self._install_package(ready.path, ready.checksum, verify=True)
             return
         if self._thread is not None and self._thread.isRunning():
-            if self._job is not None:
+            if self._job is not None and self._job.get("cancelled"):
+                # İptal edilmiş (ya da eskimiş) indirme henüz bitmedi: ona katılınırsa pencere "indiriliyor"da takılırdı.
+                # O bitince yeni, istenmiş indirme başlar.
+                self._restart_requested = True
+            elif self._job is not None:
                 self._job["silent"] = False  # arka plandaki indirmeye katıl: ilerleme pencereye akar, bitince kurulur
+                self._job["requested"] = True
             return
         try:
             self.installer.check_writable()  # indirmeden ÖNCE: boşa indirme olmasın
@@ -621,6 +684,10 @@ class UpdateService(QObject):
 
     def _on_complete(self, path: str) -> None:
         job = self._job or {}
+        if job.get("cancelled"):
+            _log.info("İndirme iptal edilmişti; paket kullanılmıyor")
+            self.installer.cleanup()
+            return
         version = str(job.get("version") or self._pending_version())
         checksum = str(job.get("checksum") or "")
         verified = bool(self.installer.last_verified)
@@ -630,11 +697,17 @@ class UpdateService(QObject):
                 _log.warning("İndirme doğrulanamadı; otomatik kurulmayacak")
                 self.installer.cleanup()
                 self.checker.mark_checked()
+                if job.get("requested"):
+                    # Kullanıcı istemişti ama pencereyi kapattı: sessizce kaybolmasın. Bildirimdeki "Tekrar Dene" pencereyi
+                    # açar; orada doğrulanamayan paket için "Yine de kur" sorulur.
+                    self._note_silent_failure(version, t("update_err_checksum_mismatch"), force=True)
                 return
             mandatory = bool((self._pending or {}).get("mandatory"))
-            self._set_ready(path, version, checksum, mandatory)
+            self._set_ready(path, version, checksum, mandatory, requested=bool(job.get("requested")))
             self.checker.mark_checked()  # paket elde: yarın değil, kurulana dek bir sonraki açılışlarda da kullanılır
             self._clear_silent_failure()  # önceki deneme başarısızdı ama bu kez indirildi
+            if job.get("requested") and self._ready is not None:
+                self.update_ready.emit(version)  # penceresi kapatılan indirme bitti: habersiz yeniden başlatma yok
             return
         if not verified:
             self._unverified_path = path
@@ -653,7 +726,7 @@ class UpdateService(QObject):
             if kind == "checksum":
                 self.checker.mark_checked()  # kesin hata: her açılışta yeniden 200 MB indirme olmasın
             # Yutulmaz: açılır kutu yok, ama ↑ düğmesi / Ayarlar satırı / kısa bildirim "Güncelleme kurulamadı" der.
-            self._note_silent_failure(version, err)
+            self._note_silent_failure(version, err, force=bool(job.get("requested")))
             return
         self.dialog.show_error(err)
 
@@ -740,14 +813,50 @@ class UpdateService(QObject):
     # ------------------------------------------------------------------ pencere
     def _cancel(self) -> None:
         self._remember_declined()
+        self._requested_version = ""
+        self._restart_requested = False
+        if self._ready is not None:
+            self._ready.requested = False
+        if self._job is not None:
+            # İptal, indirmenin bittiği anla çakışabilir (tamamlandı sinyali kuyrukta): o paket hazır sayılmaz, "indirildi"
+            # bildirimi çıkmaz, kapanışta kurulmaz.
+            self._job["requested"] = False
+            self._job["cancelled"] = True
         if self._thread is not None and self._thread.isRunning():
             # İşçi dosyayı kapatıp kendisi temizler: açık dosya burada silinemez, yarım indirme %TEMP%'te kalırdı.
             self.installer.cancel_download()
         else:
             self.installer.cleanup()
 
+    def _background(self) -> None:
+        """Esc / X indirme sürerken: indirme arka planda sürer. Bitince kurulup yeniden BAŞLATILMAZ (kullanıcı başka işte
+        olabilir): hazır paket olur, kısa bildirim "Şimdi Güncelle" sunar, yoksa Lumina kapanınca kurulur."""
+        if self._job is not None and self._thread is not None and self._thread.isRunning():
+            self._job["silent"] = True
+            self._job["requested"] = True
+
+    def install_ready_now(self) -> None:
+        """Bildirimdeki "Şimdi Güncelle": pencere açılır ve hazır paket hemen kurulur (uygulama yeniden başlar)."""
+        self.open_pending(start=True)
+
+    def _forget_declined(self, version: str) -> None:
+        try:
+            settings = make_settings()
+            if str(settings.value("declined_update_version", "") or "").strip().lstrip("vV") == version.strip().lstrip("vV"):
+                settings.remove("declined_update_version")
+        except Exception:  # noqa: BLE001 — ayar okunamadı: yalnızca kapanışta kurulum atlanabilir
+            pass
+
     def _defer(self) -> None:
+        dialog = self.dialog
+        if self._ready_requested() and not getattr(dialog, "later_clicked", True):
+            # İndirilmiş, istenmiş paket: pencereyi Esc / X ile kapatmak "Daha Sonra" değildir (bildirim "Lumina kapanınca
+            # kurulur" demişti; notlara bakıp kapatan kullanıcının paketi silinmesin). Yalnızca "Daha Sonra" düğmesi erteler.
+            return
         self._remember_declined()
+        self._requested_version = ""  # "Daha Sonra": önceki "Şimdi Güncelle" isteği kapanışta kurulumu artık zorlamaz
+        if self._ready is not None:
+            self._ready.requested = False
 
     def _remember_declined(self) -> None:
         if not self._pending:
@@ -770,7 +879,7 @@ class UpdateService(QObject):
         """ "Tekrar Dene" (bildirimdeki düğme, Ayarlar satırı): güncelleme penceresi açılır ve indirme hemen başlar."""
         self.open_pending(retry=True)
 
-    def open_pending(self, retry: bool = False) -> None:
+    def open_pending(self, retry: bool = False, start: bool = False) -> None:
         """Rozet üzerinden mevcut güncelleme penceresini göster. Sessiz güncelleme başarısız olduysa pencere nedeni satır içi
         gösterir ve birincil düğme "Tekrar Dene" olur; `retry=True` ise beklemeden yeniden dener."""
         if not self._pending:
@@ -779,6 +888,8 @@ class UpdateService(QObject):
             try:
                 self.dialog.raise_()
                 self.dialog.activateWindow()
+                if start:
+                    self.dialog.start_update()  # bildirimdeki "Şimdi Güncelle": açık (boşta) pencere de kurulumu başlatır
                 return
             except RuntimeError:  # pencere silinmiş
                 self.dialog = None
@@ -796,9 +907,18 @@ class UpdateService(QObject):
         dialog.install_confirmed.connect(self._install_unverified)
         dialog.update_deferred.connect(self._defer)
         dialog.update_cancelled.connect(self._cancel)
+        dialog.update_backgrounded.connect(self._background)
         dialog.finished.connect(lambda *_: self._dialog_closed(dialog))
         failure = self.silent_failure()
-        if retry and failure is not None:
+        if self._requested_running():
+            # Penceresi kapatılmış indirme sürüyor: yeniden açılan pencere ona katılır (ilerleme buradan, bitince kurulur)
+            self._job["silent"] = False
+            dialog.show_downloading_state()
+        elif start:
+            QTimer.singleShot(0, dialog.start_update)  # bildirimdeki "Şimdi Güncelle": hazır paket hemen kurulur
+        elif self._ready_requested():
+            dialog.show_ready_note()  # "indirildi; Lumina kapanınca kurulur" (Şimdi Güncelle hemen kurar)
+        elif retry and failure is not None:
             QTimer.singleShot(0, dialog.start_update)  # pencere görünür görünmez: indir → kur
         elif failure is not None:
             dialog.show_error(failure[1] or t("update_silent_failed", getattr(dialog, "_lang", None)))

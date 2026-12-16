@@ -1067,16 +1067,32 @@ class ManualFlowTest(_Base):
         self.assertFalse(os.path.exists(path))
         self.assertIsNone(service.dialog)
 
-    def test_escape_or_close_while_downloading_cancels_the_download(self):
+    def test_escape_or_close_while_downloading_keeps_it_going_in_the_background(self):
+        service = self._service()
+        dialog = self._open(service)
+        dialog.update_btn.click()
+        service._thread = mock.Mock()
+        service._thread.isRunning.return_value = True
+        service._job = {"version": "9.9.9", "checksum": "", "silent": False, "requested": True}
+        service.installer = mock.Mock()
+        dialog.reject()  # Esc / X
+        service.installer.cancel_download.assert_not_called()
+        self.assertTrue(service._job["silent"], "ilerleme/sonuç artık pencereye değil: hazır paket + bildirim")
+        self.assertEqual(dialog.result(), 0)
+        self.assertIsNone(service.dialog)
+        from app.core.settings_store import make_settings
+
+        self.assertNotEqual(str(make_settings().value("declined_update_version", "") or ""), "9.9.9", "ret sayılmaz")
+
+    def test_the_cancel_button_while_downloading_cancels_the_download(self):
         service = self._service()
         dialog = self._open(service)
         dialog.update_btn.click()
         service._thread = mock.Mock()
         service._thread.isRunning.return_value = True
         service.installer = mock.Mock()
-        dialog.reject()  # Esc / X
+        dialog.cancel_btn.click()
         service.installer.cancel_download.assert_called_once()
-        self.assertEqual(dialog.result(), 0)
         self.assertIsNone(service.dialog)
 
     def test_later_remembers_the_declined_version(self):

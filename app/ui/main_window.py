@@ -3664,6 +3664,7 @@ class MainWindow(EditSessionMixin, MediaActionsMixin, FramelessWindow):
         service.notice_received.connect(self._on_notice)
         service.manual_result.connect(self._on_manual_update_result)
         service.silent_failed.connect(self._on_silent_update_failed)
+        service.update_ready.connect(self._on_update_ready)
         service.sync_window(self)  # pencere güncelleme bulunduktan sonra açıldıysa düğme hemen görünsün
 
     def _on_notice(self, notice) -> None:
@@ -3785,6 +3786,21 @@ class MainWindow(EditSessionMixin, MediaActionsMixin, FramelessWindow):
             self._flash(self.t("update_silent_failed"), self.t("update_retry"), self._retry_failed_update, msec=8000)
         except Exception:  # noqa: BLE001 — bildirim asla pencereyi bozmaz
             pass
+
+    def _on_update_ready(self, version: str) -> None:
+        """Penceresi kapatılan indirme bitti: kısa bildirim + "Şimdi Güncelle" (yoksa Lumina kapanınca kurulur)."""
+        try:
+            self._flash(self.t("update_ready_toast").format(version), self.t("update_now"), self._install_ready_update,
+                        msec=10000)
+        except Exception:  # noqa: BLE001 — bildirim asla pencereyi bozmaz
+            pass
+
+    def _install_ready_update(self) -> None:
+        from app.ui.updates import get_update_service
+
+        service = get_update_service()
+        if service is not None:
+            service.install_ready_now()
 
     def _retry_failed_update(self) -> None:
         from app.ui.updates import get_update_service
