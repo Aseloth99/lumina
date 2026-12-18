@@ -954,7 +954,7 @@ class SharedTextsTest(unittest.TestCase):
         # 1.2: "export" seçenekleri ve hedef dosyayı sorar (seçici); kayıt / dışa aktarma / tahmin sürüyor metinleri ilerlemedir
         picker = {"copy_to", "move_to", "open_with", "subtitle_open", "merge_browse_folder", "crop", "export"}
         progress = {"checking_updates", "crop_saving", "loading", "merge_running", "update_downloading", "update_installing",
-                    "update_restarting", "edit_saving", "export_exporting", "export_estimating"}
+                    "update_restarting", "edit_saving", "export_exporting", "export_estimating", "ocr_busy"}
         for lang, table in LOCALES.items():
             for key, value in table.items():
                 self.assertNotIn("!", value, f"{lang}.{key}: hata ve bilgi metinlerinde ünlem yok")

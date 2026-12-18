@@ -620,6 +620,9 @@ class EditSessionMixin:
 
     def _edit_abort(self) -> None:
         """Başka bir dosya gösterilmek üzere: oturum sessizce biter, tuvale dokunulmaz."""
+        cancel_ocr = getattr(self, "_ocr_cancel", None)
+        if cancel_ocr is not None:
+            cancel_ocr()  # süren metin tanıma bu görüntünün değil
         self._edit_end(restore=False)
 
     def _after_side_panel_change(self) -> None:

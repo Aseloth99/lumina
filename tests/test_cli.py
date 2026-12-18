@@ -693,6 +693,7 @@ ALLOWED_APP_MODULES = {
     "app.core.qt_safe", "app.core.startup_trace", "app.core.svg_loader", "app.core.svg_region", "app.core.video_io",
     "app.core.applog", "app.core.crashlog",  # yalnızca beklenmeyen hatanın günlüğü
     "app.core.export", "app.core.image_edit", "app.core.adjust",  # export komutu (Qt içermez)
+    "app.core.ocr",  # ocr komutu: yalnızca ctypes + WinRT (Qt, winreg yok)
 }
 
 _PROBE = r"""

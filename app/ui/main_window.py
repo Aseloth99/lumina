@@ -178,6 +178,7 @@ from app.ui.media_actions import MediaActionsMixin
 from app.ui.edit_session import EditSessionMixin
 from app.ui.markup_session import MarkupSessionMixin
 from app.ui.favorites_ui import FavoritesMixin
+from app.ui.ocr_ui import OcrMixin
 from app.ui.fade import WindowFader
 from app.ui.glass import GlassBackdrop, GlassFrame, ShadowPainter
 from app.ui.osd import DropHighlight, Osd
@@ -237,7 +238,7 @@ _DRAG_EVENT_TYPES = frozenset(
 VIDEO_EDGE_MS = 700
 ARROW_REPEAT_S = 0.3
 
-class MainWindow(MarkupSessionMixin, EditSessionMixin, MediaActionsMixin, FavoritesMixin, FramelessWindow):
+class MainWindow(MarkupSessionMixin, EditSessionMixin, MediaActionsMixin, FavoritesMixin, OcrMixin, FramelessWindow):
     def __init__(self, initial_path: str | None = None) -> None:
         startup_trace.mark("window_init")
         super().__init__()
@@ -2108,6 +2109,7 @@ class MainWindow(MarkupSessionMixin, EditSessionMixin, MediaActionsMixin, Favori
         bind(QKeySequence("Ctrl+P"), self._print_image)
         bind(QKeySequence("Ctrl+C"), self._copy_file, gallery=True)
         bind(QKeySequence("Ctrl+Shift+C"), self._copy_image)
+        bind(QKeySequence("T"), self.copy_text_from_image)
         bind(QKeySequence("Ctrl+O"), self.select_file, gallery=True)
         bind(QKeySequence("Ctrl+Shift+O"), self.select_folder, gallery=True)
         bind(QKeySequence("Ctrl+E"), self._reveal_in_explorer, gallery=True)
@@ -2987,6 +2989,7 @@ class MainWindow(MarkupSessionMixin, EditSessionMixin, MediaActionsMixin, Favori
         self._fav_style_counter()
 
     def display_current(self) -> None:
+        self._ocr_cancel()  # süren "Metni Kopyala" başka (ya da yeniden çizilen) görüntünün: bırakılır
         # Süzgeçte tutulan (favori olmayan) dosyadan ayrılındıysa listeden düşer; gösterilen dosya yerinde kalır
         self._fav_release_keep()
         if self._gallery_on and self.current_file() is not None:
@@ -4695,6 +4698,10 @@ class MainWindow(MarkupSessionMixin, EditSessionMixin, MediaActionsMixin, Favori
         act_copy_image = add(copy_menu, menu_icon("copy"), self.t("copy_image"), self._copy_image, "Ctrl+Shift+C")
         # Düzenleme oturumunda tuvalde küçültülmüş önizleme durur: onu kullanan üç eylem kapalıdır (nedeni ipucunda).
         edit_blocked = [act_copy_image] if self._edit_on else []
+        if self._ocr_offered():  # görüntüdeki yazı (Windows OCR): panoya, "Göster" ile düzeltilebilir pencerede
+            act_copy_text = add(copy_menu, menu_icon("copy"), self.t("copy_text"), self.copy_text_from_image, "T")
+            if self._edit_on:
+                edit_blocked.append(act_copy_text)
 
         add(menu, menu_icon("save"), self.t("save_as"), self.save_current_as, "Ctrl+S")
         if self._can_export():
@@ -5149,6 +5156,7 @@ class MainWindow(MarkupSessionMixin, EditSessionMixin, MediaActionsMixin, Favori
             event.ignore()  # kaydedilmemiş düzenleme: vazgeçildi ya da kopya kaydediliyor (bitince kapanır)
             return
         self._preload_timer.stop()  # kapanan pencere komşu fotoğrafları çözmeye başlamasın
+        self._ocr_cancel()  # süren yazı tanıma bırakılır (sonucu da atılır)
         # Pencere hemen kaybolsun ve ses hemen kesilsin: aşağıdaki kapatma işleri (video oynatıcının kapanması, arka plan
         # işlerinin bitmesini bekleme) gerçek pencerede bir-iki saniye sürebiliyor, X'e basılınca pencere açık kalıyordu.
         try:

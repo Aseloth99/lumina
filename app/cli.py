@@ -38,8 +38,8 @@ PROGRAM = "Lumina.exe"
 
 DESCRIPTION = (
     "Lumina is a photo and video viewer (Live Photos and Motion Photos, HEIC, RAW, SVG, video). This command line "
-    "reads file details, lists the supported formats and exports a photo to another format or size without opening "
-    "a window; 'open' shows a file in a new Lumina window."
+    "reads file details, lists the supported formats, reads the text in a photo (OCR) and exports a photo to "
+    "another format or size without opening a window; 'open' shows a file in a new Lumina window."
 )
 NOTES = [
     "'info' only reads the file. Sizes are in bytes, times are ISO 8601 (local time; EXIF dates have no time zone), "
@@ -60,6 +60,10 @@ NOTES = [
     "enlarged. With --max-mb the quality is lowered first (not below 30) and then the dimensions; when even that "
     "cannot fit, the command fails with \"size_limit\" and writes nothing. It is the only command that writes a "
     "file besides --result.",
+    "'ocr' uses the text recognition built into Windows 10 and later (no network). It needs an installed OCR "
+    "language (Windows language packs usually include one); \"language\" says which one was used. Coordinates are "
+    "pixels of the image as Lumina shows it. Very large photos are scaled down for recognition (the coordinates "
+    "still refer to the full image).",
     "'open' starts a new Lumina window with the file (or folder), exactly as a double-click in File Explorer does, "
     "and returns at once with its process id. Lumina opens every file in its own window; nothing is sent to windows "
     "that are already open. It is the only command that opens a window.",
@@ -678,6 +682,59 @@ def _export(ctx) -> dict:
     }
 
 
+_OCR_ERRORS = {
+    "unsupported": ("ocr_unavailable", "Text recognition (Windows OCR) is not available on this system."),
+    "no_language": ("ocr_no_language", "No Windows OCR language is installed (add a language in the Language "
+                                       "section of Windows Settings)."),
+    "too_small": ("too_small", "The image is too small for text recognition (an edge under 40 pixels)."),
+    "timeout": ("ocr_failed", "Text recognition took too long."),
+    "cancelled": ("cancelled", "Text recognition was cancelled."),
+}
+
+
+def _round_rect(rect) -> dict:
+    x, y, w, h = rect
+    return {"x": round(x, 1), "y": round(y, 1), "width": round(w, 1), "height": round(h, 1)}
+
+
+def _ocr(ctx) -> dict:
+    from app.core import ocr
+    from app.core.image_loader import load_pil
+
+    source = _existing(ctx, folder_ok=False)
+    if _kind(source.suffix.lower()) != "image":
+        raise CliError("unsupported_type", f"Only photos can be read: {source.name}", {"path": str(source)})
+    if not ocr.supported():
+        code, text = _OCR_ERRORS["unsupported"]
+        raise CliError(code, text)
+    language = ctx.opts["lang"]
+    ctx.progress(stage="reading")
+    try:
+        image = load_pil(source)
+    except MemoryError:
+        raise CliError("cannot_read", "The photo is too large to read.", {"path": str(source)}) from None
+    except Exception as exc:  # noqa: BLE001 - çözücü hatası: tür adı yeter
+        raise CliError("cannot_read", f"The photo could not be read ({type(exc).__name__}).",
+                       {"path": str(source)}) from None
+    ctx.progress(stage="recognizing")
+    try:
+        result = ocr.recognize_pil(image, language=language)
+    except ocr.OcrError as exc:
+        code, text = _OCR_ERRORS.get(exc.code, ("ocr_failed", "The text could not be recognised."))
+        raise CliError(code, text, {"path": str(source)}) from None
+    ctx.finishing()
+    return {
+        "path": str(source),
+        "language": result.language,
+        "languages": ocr.available_languages(),
+        "width": image.width,
+        "height": image.height,
+        "text": result.text,
+        "lines": [{"text": line.text, **_round_rect(line.rect)} for line in result.lines],
+        "angle": None if result.angle is None else round(result.angle, 2) + 0.0,  # -0.0 -> 0.0
+    }
+
+
 def build_commands() -> list[Command]:
     p = f"{PROGRAM} --cli"
     return [
@@ -747,6 +804,25 @@ def build_commands() -> list[Command]:
                    "auto_enhanced (the settings Auto chose, {} when none were needed, null without --auto-enhance).",
             examples=[f'{p} export photo.heic --out "C:\\Temp" --long-edge 2000',
                       f"{p} export photo.jpg --out small.webp --max-mb 0.5 --strip-location"],
+        ),
+        Command(
+            name="ocr",
+            summary="Read the text in a photo or screenshot with the Windows text recognition (OCR). Only reads the "
+                    "file.",
+            handler=_ocr,
+            min_args=1,
+            max_args=1,
+            arguments="FILE",
+            arguments_help="The photo to read (any photo type from the formats command).",
+            options=[
+                Option("--lang", "Recognition language as a tag such as tr or en-US. Default: the Windows user's "
+                                 "languages. A language that is not installed falls back to the default.", "TAG"),
+            ],
+            result="path, language (the one used), languages (installed recognition languages), width, height (as "
+                   "shown, EXIF orientation applied), text (lines joined with newlines, empty when no text was "
+                   "found), lines [{text, x, y, width, height}] in image pixels, angle (detected text angle in "
+                   "degrees or null).",
+            examples=[f'{p} ocr "C:\\Pictures\\screenshot.png"', f"{p} ocr receipt.jpg --lang tr --out text.json"],
         ),
     ]
 

@@ -44,6 +44,8 @@ SVG, HDR ekran görüntüleri ve yaygın video kapsayıcıları. Arayüz, koyu, 
 - **Dosya işleri**: kırpma, JPEG'de kayıpsız döndürme (yalnızca EXIF yönü), yeniden adlandırma, farklı kaydetme,
   klasöre taşıma/kopyalama ve geri alınabilir Geri Dönüşüm Kutusu silmesi.
 - **Ayrıntılar paneli**: dosya bilgisi, EXIF (kamera, lens, konum), çözünürlük ve histogram.
+- **Metni Kopyala** (`T`): fotoğraftaki ya da ekran görüntüsündeki yazıyı Windows'un yerleşik yazı tanımasıyla
+  (internet gerekmez) okur ve panoya kopyalar; "Göster" metni düzeltip yeniden kopyalayabileceğiniz bir pencerede açar.
 - **Türkçe ve İngilizce** arayüz, 10 vurgu rengi, sistem tepsisi simgesi ve Rust ile yazılmış hızlı açılış başlatıcısı.
 
 ## Özellikler
@@ -116,6 +118,7 @@ eşleşen videoları, çift aynı adı taşısın diye yeniden adlandırır. Yal
 | Dosya işleri | Yeniden Adlandır (`F2`), Farklı Kaydet (`Ctrl+S`), dosyayı kopyala (`Ctrl+C`), görüntüyü kopyala (`Ctrl+Shift+C`), yazdır (`Ctrl+P`), Klasörde Göster (`Ctrl+E`). |
 | Klasöre taşı / kopyala | Canlı Fotoğraf çiftinin fotoğrafı ve videosu birlikte taşınır; ad çakışmasında ortak sonek eklenir. |
 | Silme | `Delete` dosyayı Geri Dönüşüm Kutusu'na gönderir, `Ctrl+Z` geri alır; `Shift+Delete` kalıcı siler. |
+| Metni kopyala (OCR) | `T` ya da sağ tık > Kopyala > Metni Kopyala: gösterilen fotoğraftaki yazı Windows tarafından tanınır (Windows 10 ve sonrası, internet gerekmez; Windows'la kurulan yazı tanıma dillerini kullanır) ve panoya kopyalanır. Kısa bir bilgi kapsülü baş kısmını gösterir; "Göster" metni düzeltip yeniden kopyalayabileceğiniz bir pencere açar (seçili bölüm varsa yalnızca o kopyalanır). Önce görünümdeki döndürme uygulanır; dosyaya hiçbir şey yazılmaz. |
 
 ### Görünüm ve Sistem
 
@@ -199,7 +202,7 @@ py -3.12 -m app [dosya-ya-da-klasör]
 | Dışa aktar | `Ctrl+Shift+X` |
 | Yeniden Adlandır | `F2` |
 | Farklı kaydet / yazdır | `Ctrl+S` / `Ctrl+P` |
-| Dosyayı kopyala / görüntüyü kopyala | `Ctrl+C` / `Ctrl+Shift+C` |
+| Dosyayı kopyala / görüntüyü kopyala / metni kopyala | `Ctrl+C` / `Ctrl+Shift+C` / `T` |
 | Dosya aç / klasör aç | `Ctrl+O` / `Ctrl+Shift+O` |
 | Klasörde Göster | `Ctrl+E` |
 | Sil / geri al / kalıcı sil | `Delete` / `Ctrl+Z` / `Shift+Delete` |
@@ -236,7 +239,7 @@ indirme sayfasını açmayı önerir; kaynaktan çalışırken güncelleme kurul
 
 ## Komut satırı (betikler ve yapay zekâ için)
 
-`Lumina.exe --cli <komut>`, betikler ve yapay zekâ ajanları için pencere açmadan dosya ayrıntılarını okur ve fotoğraf dışa aktarır. stdout'a JSON Lines yazar
+`Lumina.exe --cli <komut>`, betikler ve yapay zekâ ajanları için pencere açmadan dosya ayrıntılarını okur, fotoğraftaki yazıyı okur ve fotoğraf dışa aktarır. stdout'a JSON Lines yazar
 (ilerleme satırları, sonra tek bir sonuç satırı: `{"ok": true, ...}` ya da `{"ok": false, "error": {"code", "message"}}`) ve
 0 (başarılı), 1 (iş başarısız) ya da 2 (yanlış kullanım) koduyla çıkar. Bilerek görüntüleyici penceresi açan `open` dışında
 pencere, tepsi simgesi, güncelleme denetimi, "Birlikte Aç" kaydı ve ayar değişikliği yoktur; Lumina açıkken de çalışır.
@@ -247,6 +250,7 @@ pencere, tepsi simgesi, güncelleme denetimi, "Birlikte Aç" kaydı ve ayar değ
 | `formats` | Lumina'nın açtığı görüntü ve video uzantıları. |
 | `export <dosya>` | Başka biçimde ya da boyutta kopya kaydeder: `--out` (klasör ya da dosya adı), `--format jpeg\|png\|webp\|avif`, `--long-edge` ya da `--percent`, `--quality`, `--max-mb` (sığmıyorsa `size_limit` hatası verir ve hiçbir şey yazmaz), `--strip-location`, `--auto-enhance` (Düzenle panelindeki Otomatik), `--overwrite` (var olan `--out` dosyası için; özgün dosya hiçbir zaman değişmez). |
 | `open <dosya>` | Dosyayı (ya da klasörü), Dosya Gezgini'nde çift tıklamadaki gibi yeni bir Lumina penceresinde açar ve süreç numarasını verir. Pencere açan tek komuttur. |
+| `ocr <dosya>` | Fotoğraftaki yazıyı Windows'un yazı tanımasıyla okur: `text`, görüntü pikselinde kutularıyla `lines`, kullanılan dil `language` ve kurulu diller `languages`; `--lang tr` (ya da `en-US` ...) dili seçer. Yalnızca dosyayı okur. |
 | `help [komut]`, `version` | Tüm komutlar, seçenekler ve örnekler JSON olarak; sürüm. |
 
 ```powershell

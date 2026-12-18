@@ -45,6 +45,8 @@ SVG, HDR screenshots and common video containers. The interface is a frameless w
 - **File operations**: crop, lossless JPEG rotation (EXIF orientation only), rename, save as, move or copy to a
   folder, and delete to the Recycle Bin with undo.
 - **Details panel** with file information, EXIF (camera, lens, location), resolution and a histogram.
+- **Copy Text** (`T`): reads the text in a photo or screenshot with the text recognition built into Windows (no
+  network) and copies it to the clipboard; "Show" opens it in a window where it can be corrected and copied again.
 - **Turkish and English** interface, 10 accent colors, tray icon, and a fast-start launcher written in Rust.
 
 ## Features
@@ -115,6 +117,7 @@ matches a photo so that the pair shares a name. It only renames videos and never
 | Crop | Drag-able crop frame with a small toolbar. |
 | Lossless rotation | For JPEG only the EXIF orientation tag is written, pixels are untouched. PNG, BMP, TIFF and WebP are re-encoded. |
 | File actions | Rename (`F2`), Save As (`Ctrl+S`), copy file (`Ctrl+C`), copy image (`Ctrl+Shift+C`), print (`Ctrl+P`), show in Explorer (`Ctrl+E`). |
+| Copy text (OCR) | `T` or right-click > Copy > Copy Text: the text in the shown photo is recognised by Windows (Windows 10 and later, no network; it uses the OCR languages installed with Windows) and copied to the clipboard. A short notice shows the start of it; "Show" opens a window where the text can be corrected and copied again (only the selection, if there is one). The view's rotation is applied first; nothing is written to the file. |
 | Move / copy to folder | Photo and video of a Live Photo pair move together; name clashes get a shared suffix. |
 | Delete | `Delete` sends to the Recycle Bin and `Ctrl+Z` undoes it; `Shift+Delete` deletes permanently. |
 
@@ -202,7 +205,7 @@ py -3.12 -m app [file-or-folder]
 | Export | `Ctrl+Shift+X` |
 | Rename | `F2` |
 | Save as / print | `Ctrl+S` / `Ctrl+P` |
-| Copy file / copy image | `Ctrl+C` / `Ctrl+Shift+C` |
+| Copy file / copy image / copy text | `Ctrl+C` / `Ctrl+Shift+C` / `T` |
 | Open file / open folder | `Ctrl+O` / `Ctrl+Shift+O` |
 | Show in Explorer | `Ctrl+E` |
 | Delete / undo / delete permanently | `Delete` / `Ctrl+Z` / `Shift+Delete` |
@@ -239,7 +242,7 @@ download page instead, and running from source cannot install updates.
 
 ## Command line (for scripts and AI)
 
-`Lumina.exe --cli <command>` reads file details and exports photos without opening a window, for scripts and AI agents. It writes JSON Lines to
+`Lumina.exe --cli <command>` reads file details, reads the text in photos and exports photos without opening a window, for scripts and AI agents. It writes JSON Lines to
 stdout (progress lines, then one result line `{"ok": true, ...}` or `{"ok": false, "error": {"code", "message"}}`) and exits with
 0 (success), 1 (the job failed) or 2 (wrong usage). Apart from `open`, which opens a viewer window on purpose, there is no window,
 tray icon, update check, "Open with" registration or setting change, and it also works while Lumina is open.
@@ -250,6 +253,7 @@ tray icon, update check, "Open with" registration or setting change, and it also
 | `formats` | The image and video extensions Lumina opens. |
 | `export <file>` | Saves a copy in another format or size: `--out` (folder or file name), `--format jpeg\|png\|webp\|avif`, `--long-edge` or `--percent`, `--quality`, `--max-mb` (fails with `size_limit` and writes nothing when it cannot fit), `--strip-location`, `--auto-enhance` (the Edit panel's Auto), `--overwrite` (an existing `--out` file, never the original). |
 | `open <file>` | Shows the file (or folder) in a new Lumina window, as a double-click in File Explorer does, and returns its process id. The only command that opens a window. |
+| `ocr <file>` | Reads the text in a photo with the Windows text recognition: `text`, `lines` with their boxes in image pixels, the `language` used and the installed `languages`; `--lang tr` (or `en-US`, ...) picks the language. Only reads the file. |
 | `help [command]`, `version` | Every command, option and example as JSON; the version. |
 
 ```powershell
