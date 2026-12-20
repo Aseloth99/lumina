@@ -18,6 +18,19 @@ Renkli görüntü motora renkli (Bgra8) verilir: motorun kendi gri dönüşümü
 üstüne açık yeşil yazı yalnızca renkliyken okunuyor). Motor bazı içerikleri hiç okumaz (ör. "1111" içeren satır,
 yeşil üstüne kırmızı yazı): bu motorun sınırıdır.
 
+İkinci okuma: motor bazı satırları hiç okumuyor (ör. koyu bir kartın üstünde iki satıra bölünmüş bir etiketin üst
+satırı). İlk okuma EXTRA_PASS_SECONDS'tan kısa sürdüyse aynı görüntü bir kez de karşıtlığı gerilmiş gri tonla okunur ve
+ilk okumanın boş bıraktığı yerlerdeki satırlar okuma sırasına eklenir; ilk okumanın satırları hiç değişmez (120
+sentetik arayüz görüntüsünde sözcük isabeti 0.955 -> 0.964, yanlış sözcük oranı aynı; 44 gerçek ekran görüntüsünde
+1815 satıra 29 ekleme, çoğu atlanmış gerçek etiket). Süre yaklaşık iki katına çıkar; büyük görüntüde atlanır.
+
+Dikey çizgi: motor "Ad | site" gibi ayraçları büyük "I" okuyor. Satırın taban çizgisinin altına inen ve büyük harf
+boyundan belirgin uzun tek "I" sözcüğü "|" yazılır. Büyük harf boyu yalnızca büyük harf, rakam ya da üst uzantılı küçük
+harf içeren sözcüklerden ölçülür; böyle sözcük yoksa karar verilmez ("I can see": x yüksekliğindeki sözcüklerin yanında
+gerçek "I" de uzun görünür) ve noktalama sözcükleri ("-", "•", "·") taban çizgisine katılmaz (12 yazı tipi x 3 boy x
+açık/koyu: ayraçların üçte ikisi düzelir; "Part I - Overview", "• I love it", "I need more" gibi 1243 gerçek "I"nin
+hiçbiri değişmez, en yakını eşiğin 0.04 altında).
+
 İş parçacığı güvenliği: her tanıma çağrısı kendi RoInitialize(MTA) / RoUninitialize çiftini ve kendi COM nesnelerini
 kullanır; iki iş parçacığı aynı anda tanıma yapabilir. Önbellekte yalnızca düz Python değerleri tutulur (COM işaretçisi
 apartment'lar arasında paylaşılmaz). STA iş parçacığından (Qt ana iş parçacığı) çağrı da çalışır ama arayüzü bloklar.
@@ -27,6 +40,7 @@ from __future__ import annotations
 
 import ctypes
 import math
+import re
 import sys
 import threading
 import time
@@ -96,6 +110,12 @@ UPSCALE_FACTOR = 2
 # 3-4 sn / ~1.5 GB. Gerçekçi 24 MP fotoğraflar 0.8-5.4 sn / 0.2-0.6 GB. 12.5 MP: 4K ekran görüntüsü (8.3 MP) ve 12 MP
 # telefon fotoğrafı (4032x3024) olduğu gibi kalır. 0 = sınırsız (yalnızca MaxImageDimension).
 MAX_PIXELS = 12_500_000
+EXTRA_PASS_SECONDS = 1.5  # ilk okuma bundan uzun sürdüyse ikinci (karşıtlığı gerilmiş gri) okuma yapılmaz; 0 = hiç
+# Dikey çizgi (_fix_bars): "I" taban çizgisinin en az BAR_BELOW büyük harf boyu altına iner ve en az BAR_HEIGHT büyük
+# harf boyu uzunsa "|" olur. Gerçek "I"lerde boy oranı en çok 1.106 (motorun kutu titremesi dahil), ayraçlarda ortanca 1.19.
+BAR_BELOW = 0.1
+BAR_HEIGHT = 1.15
+_ASCENDERS = frozenset("bdfhklt")  # üst uzantılı küçük harfler: büyük harf boyuna (ya da biraz üstüne) çıkar
 _POLL_FIRST = 0.002  # IAsyncInfo.get_Status yoklama aralığı: 2 ms'den başlayıp 20 ms'ye kadar büyür
 _POLL_MAX = 0.02
 _CANCEL_GRACE = 3.0  # Cancel sonrası işlemin Started'dan çıkmasını en çok bu kadar bekle (sonra Close)
@@ -988,6 +1008,111 @@ def _union(rects: list[tuple[float, float, float, float]]) -> tuple[float, float
     return (x0, y0, x1 - x0, y1 - y0)
 
 
+# --- İkinci okumanın birleştirilmesi ve dikey çizgi düzeltmesi (saf işlevler) ------------------------------------------
+
+
+def _area(r: tuple[float, float, float, float]) -> float:
+    return max(0.0, r[2]) * max(0.0, r[3])
+
+
+def _same_place(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> bool:
+    """İki dikdörtgen aynı yazıyı mı kaplıyor: kesişim, küçüğünün alanının %30'undan fazla."""
+    smaller = min(_area(a), _area(b))
+    if smaller <= 0:
+        return False
+    w = min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])
+    h = min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])
+    return w > 0 and h > 0 and w * h / smaller > 0.3
+
+
+_RUN = re.compile(r"[^\W_]{2,}|\d[.,:]\d")
+
+
+def _worth_adding(text: str) -> bool:
+    """İkinci okumadan gelen satır kırıntı değil mi: yan yana en az iki harf/rakam ya da "0.1" gibi bir sayı içerir
+    (ör. "%0.ı" gibi bir simgeden okunmuş tek tek işaretler eklenmez)."""
+    return bool(_RUN.search(text))
+
+
+def _merge_lines(primary: list[OcrLine], extra: list[OcrLine]) -> list[OcrLine]:
+    """`primary`'nin hiçbir satırını değiştirmeden, `extra`'nın ilk okumanın boş bıraktığı yerlerdeki satırlarını ekler.
+    Eklenen satır kendi sütununda hemen altındaki satırın önüne (yoksa üstündekinin arkasına, o da yoksa sona) girer:
+    motorun sütun sırası korunur ("Hızlı" + "Paylaşım" gibi iki satırlı bir etiket birlikte kalır)."""
+    out = list(primary)
+    added: list[OcrLine] = []
+    for line in extra:
+        if not _worth_adding(line.text) or any(_same_place(line.rect, other.rect) for other in primary + added):
+            continue
+        added.append(line)
+    for line in added:
+        x, y, w, _h = line.rect
+        best = None
+        for index, other in enumerate(out):
+            overlap = min(x + w, other.rect[0] + other.rect[2]) - max(x, other.rect[0])
+            if overlap <= 0.3 * min(w, other.rect[2]):
+                continue
+            dy = other.rect[1] - y
+            key = (0 if dy > 0 else 1, abs(dy))
+            if best is None or key < best[0]:
+                best = (key, index if dy > 0 else index + 1)
+        out.insert(best[1] if best else len(out), line)
+    return out
+
+
+def _fix_bars(line: OcrLine) -> OcrLine:
+    """Motorun "I" okuduğu dikey ayraçları "|" yapar: tek başına "I" sözcüğü, harf/rakam içeren öbür sözcüklerin taban
+    çizgisinin (alt kenarlarının en yukarısı) en az BAR_BELOW büyük harf boyu altına iner ve en az BAR_HEIGHT büyük harf
+    boyu uzunsa. Büyük harf boyu: taban çizgisinden büyük harf, rakam ya da üst uzantılı küçük harf içeren sözcüklerin
+    en üst kenarına; böyle sözcük yoksa dokunulmaz. En uzun sözcüğün %40'ından kısa sözcükler (yanlış okunmuş "~" gibi)
+    hesaba katılmaz. Gerçek "I" (İngilizce zamir, Roma rakamı) büyük harf boyundadır."""
+    words = line.words
+    if len(words) < 2 or not any(word.text == "I" for word in words):
+        return line
+    tokens = line.text.split(" ")
+    if len(tokens) != len(words):
+        return line
+    changed = False
+    new_words = list(words)
+    for i, word in enumerate(words):
+        if word.text != "I":
+            continue
+        others = [
+            o for j, o in enumerate(words)
+            if j != i and o.text != "I" and o.rect[3] > 0 and any(ch.isalnum() for ch in o.text)
+        ]
+        if not others:
+            continue
+        tallest = max(o.rect[3] for o in others)
+        others = [o for o in others if o.rect[3] >= 0.4 * tallest]  # kısa yanlış okumalar ("~" -> "N'") ölçü olmaz
+        refs = [o for o in others if any(ch.isupper() or ch.isdigit() or ch in _ASCENDERS for ch in o.text)]
+        if not refs:
+            continue
+        baseline = min(o.rect[1] + o.rect[3] for o in others)
+        cap = baseline - min(o.rect[1] for o in refs)
+        if cap <= 0:
+            continue
+        below = (word.rect[1] + word.rect[3] - baseline) / cap
+        if below >= BAR_BELOW and word.rect[3] / cap >= BAR_HEIGHT:
+            new_words[i] = OcrWord("|", word.rect)
+            tokens[i] = "|"
+            changed = True
+    if not changed:
+        return line
+    return OcrLine(" ".join(tokens), line.rect, tuple(new_words))
+
+
+def _contrast_gray(pixels, pixel_format: int, width: int, height: int) -> bytes:
+    """Motora verilen (ölçekli) piksellerin karşıtlığı gerilmiş gri tonu (Gray8, aynı boyut): ikinci okuma için."""
+    Image, _ImageChops = _pil()
+    from PIL import ImageOps
+
+    if pixel_format == _PIXEL_GRAY8:
+        gray = Image.frombytes("L", (width, height), bytes(pixels))
+    else:
+        gray = Image.frombytes("RGB", (width, height), bytes(pixels), "raw", "BGRX").convert("L")
+    return ImageOps.autocontrast(gray, cutoff=1).tobytes()
+
+
 def _check_cancel(cancel: threading.Event | None) -> None:
     if cancel is not None and cancel.is_set():
         raise OcrError("cancelled", "OCR was cancelled")
@@ -1004,16 +1129,34 @@ def _recognize(width: int, height: int, prepare, language: str | None, cancel, t
     _check_cancel(cancel)
     pixels, pixel_format, bitmap_w, bitmap_h, scaled_w, scaled_h = prepare(max_dim)
     _check_cancel(cancel)
+    started = time.monotonic()
     raw_lines, tag, angle = _run_engine(pixels, bitmap_w, bitmap_h, pixel_format, language, cancel, deadline)
-    del pixels
     sx = width / scaled_w
     sy = height / scaled_h
-    lines = []
-    for line_text, raw_words in raw_lines:
-        words = tuple(
-            OcrWord(text, _clamp_rect(x * sx, y * sy, w * sx, h * sy, width, height)) for text, x, y, w, h in raw_words
-        )
-        lines.append(OcrLine(line_text, _union([word.rect for word in words]), words))
+
+    def to_lines(raw) -> list[OcrLine]:
+        out = []
+        for line_text, raw_words in raw:
+            words = tuple(
+                OcrWord(text, _clamp_rect(x * sx, y * sy, w * sx, h * sy, width, height))
+                for text, x, y, w, h in raw_words
+            )
+            out.append(OcrLine(line_text, _union([word.rect for word in words]), words))
+        return out
+
+    lines = to_lines(raw_lines)
+    if EXTRA_PASS_SECONDS and time.monotonic() - started <= EXTRA_PASS_SECONDS:
+        _check_cancel(cancel)
+        try:
+            gray = _contrast_gray(pixels, pixel_format, bitmap_w, bitmap_h)
+            del pixels
+            extra, _tag, _angle = _run_engine(gray, bitmap_w, bitmap_h, _PIXEL_GRAY8, tag, cancel, deadline)
+            lines = _merge_lines(lines, to_lines(extra))
+        except Exception:
+            # süre doldu, bellek yetmedi ya da ikinci okuma başarısız: ilk okuma geçerli. Yalnızca kullanıcı iptal ettiyse
+            # iptal (motor kendi işlemini "iptal edildi" diye bitirse de ilk okuma kalır).
+            _check_cancel(cancel)
+    lines = [_fix_bars(line) for line in lines]
     return OcrResult("\n".join(line.text for line in lines), tuple(lines), tag, angle)
 
 

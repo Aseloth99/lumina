@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import subprocess
 import sys
 import unittest
 
@@ -42,6 +43,17 @@ class QuitForUpdateTest(unittest.TestCase):
         cls.qapp = QApplication.instance() or QApplication([])
 
     def test_the_event_loop_ends_even_though_the_installing_dialog_is_open(self):
+        # Gerçek QApplication.quit()/closeAllWindows() aynı süreçte sonraki test modüllerinin pencerelerini ve
+        # zamanlayıcılarını bozuyordu (test_update_ux SettingsDialogTest sırayla koşunca düşüyordu): ayrı süreçte koşar.
+        if os.environ.get("LUMINA_QUIT_TEST_CHILD") != "1":
+            env = dict(os.environ, LUMINA_QUIT_TEST_CHILD="1", QT_QPA_PLATFORM="offscreen")
+            child = subprocess.run(
+                [sys.executable, "-B", os.path.abspath(__file__)], env=env, capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=120,
+            )
+            self.assertEqual(child.returncode, 0, child.stdout[-2000:] + child.stderr[-2000:])
+            self.assertIn("OK", child.stderr)
+            return
         dialog = UpdateDialog("1.1.0", "notlar", False, None, size=1000, lang="tr")
         dialog.show_installing_state()
         dialog.show()

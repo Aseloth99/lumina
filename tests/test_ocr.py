@@ -274,6 +274,187 @@ class ScalingPlanTests(unittest.TestCase):
 # --------------------------------------------------------------------------------------------------------------------
 
 
+def _line(text: str, *rects) -> "ocr.OcrLine":
+    """Sözcük dikdörtgenlerinden satır (sözcükler boşlukla ayrılır)."""
+    words = tuple(ocr.OcrWord(t, r) for t, r in zip(text.split(" "), rects))
+    return ocr.OcrLine(text, ocr._union([w.rect for w in words]), words)
+
+
+class SecondPassMergeTests(unittest.TestCase):
+    """İkinci okumanın satırlarının birleştirilmesi (saf işlev). Dikdörtgenler gerçek bir görselden: koyu kartlarda
+    "Hızlı" + "Paylaşım" iki satırlı etiketinin üst satırını motor ilk okumada atladı."""
+
+    A = _line("Akıllı Ev", (312, 305, 76, 27), (401, 305, 37, 27))
+    S = _line("Sohbet", (313, 537, 115, 26))
+    P = _line("Paylaşım", (741, 326, 142, 34))
+    R = _line("Projelerim", (741, 536, 161, 34))
+
+    def test_a_skipped_line_goes_in_its_column_above_the_next_line(self):
+        hizli = _line("Hızlı", (741, 285, 66, 26))
+        extra = [_line("Akıllı Ev", (311, 304, 78, 28), (400, 304, 38, 28)), hizli, _line("Paylasim", (740, 327, 140, 33))]
+        merged = ocr._merge_lines([self.A, self.S, self.P, self.R], extra)
+        self.assertEqual([line.text for line in merged], ["Akıllı Ev", "Sohbet", "Hızlı", "Paylaşım", "Projelerim"])
+        # ilk okumanın satırları hiç değişmez (aynı nesneler), ikinci okumanın farklı okuduğu yer eklenmez
+        self.assertIs(merged[0], self.A)
+        self.assertIs(merged[3], self.P)
+        self.assertIs(merged[2], hizli)
+
+    def test_placement_below_and_at_the_end(self):
+        below = _line("Ayarlar", (741, 600, 120, 30))
+        elsewhere = _line("Footer 2026", (20, 700, 80, 20), (110, 700, 50, 20))
+        merged = ocr._merge_lines([self.A, self.S, self.P, self.R], [below, elsewhere])
+        # altında satır yok: kendi sütunundaki en yakın üst satırın arkasına; sütunsuz: sona
+        self.assertEqual([line.text for line in merged], ["Akıllı Ev", "Sohbet", "Paylaşım", "Projelerim", "Ayarlar", "Footer 2026"])
+
+    def test_crumbs_and_overlaps_are_not_added(self):
+        extra = [
+            _line("%0.ı", (900, 100, 30, 20)),  # simgeden okunmuş tek tek işaretler
+            _line("U", (176, 295, 42, 45)),  # tek harf
+            _line("Q)", (176, 400, 42, 45)),
+            _line("Sohbet Ekranı", (300, 530, 200, 30), (420, 530, 80, 30)),  # ilk okumadaki satırla aynı yer
+        ]
+        merged = ocr._merge_lines([self.A, self.S], extra)
+        self.assertEqual([line.text for line in merged], ["Akıllı Ev", "Sohbet"])
+        # iki satırlı ekleme birbirini de tekrarlamaz
+        twice = ocr._merge_lines([self.A], [_line("Hızlı", (741, 285, 66, 26)), _line("Hızlı", (742, 286, 65, 25))])
+        self.assertEqual([line.text for line in twice], ["Akıllı Ev", "Hızlı"])
+        self.assertEqual(ocr._merge_lines([], []), [])
+
+    def test_worth_adding(self):
+        for text in ("Dil", "14 GB", "0.1%", "RAM", "Ağ"):
+            self.assertTrue(ocr._worth_adding(text), text)
+        for text in ("U", "%0.ı", "' O", "Q)", "", "- -"):
+            self.assertFalse(ocr._worth_adding(text), text)
+
+
+class BarFixTests(unittest.TestCase):
+    """Motorun "I" okuduğu dikey ayraç (saf işlev)."""
+
+    def test_separator_bar_becomes_a_bar(self):
+        # gerçek okuma: "MUSTAFA AÇIK | macik.com.tr" -> motor "I" dedi; çizgi taban çizgisinin altına iniyor
+        line = _line("MUSTAFA AÇIK I macik.com.tr", (202, 111, 246, 35), (462, 111, 117, 48), (597, 105, 5, 47), (622, 107, 300, 39))
+        fixed = ocr._fix_bars(line)
+        self.assertEqual(fixed.text, "MUSTAFA AÇIK | macik.com.tr")
+        self.assertEqual([w.text for w in fixed.words], ["MUSTAFA", "AÇIK", "|", "macik.com.tr"])
+        self.assertEqual(fixed.rect, line.rect)
+        self.assertEqual(fixed.words[2].rect, line.words[2].rect)
+
+    def test_a_real_capital_i_stays(self):
+        # zamir: taban çizgisinde biter, büyük harf boyunda
+        pronoun = _line("Then I said", (10, 100, 60, 30), (80, 100, 6, 30), (95, 100, 50, 30))
+        self.assertIs(ocr._fix_bars(pronoun), pronoun)
+        # yanındaki sözcüklerde aşağı uzanan harf var (taban çizgisi aşağıda sanılır): yine dokunulmaz
+        deep = _line("I play guitar", (10, 100, 6, 30), (25, 100, 60, 38), (95, 100, 80, 38))
+        self.assertIs(ocr._fix_bars(deep), deep)
+        # tek sözcük, "I" yok, sözcük sayısı metinle tutmuyor
+        for line in (_line("I", (10, 100, 6, 45)), _line("Hello world", (0, 0, 50, 20), (60, 0, 50, 20))):
+            self.assertIs(ocr._fix_bars(line), line)
+        odd = ocr.OcrLine("A  I b", (0, 0, 100, 50), (ocr.OcrWord("A", (0, 10, 20, 30)), ocr.OcrWord("I", (30, 5, 4, 45)), ocr.OcrWord("b", (40, 10, 20, 30))))
+        self.assertIs(ocr._fix_bars(odd), odd)
+
+    def test_no_cap_height_reference_or_punctuation_baseline_leaves_a_real_i(self):
+        # yanında yalnız x yüksekliğinde sözcükler: gerçek "I" onlardan uzun görünür, karar verilmez
+        xheight = _line("I can see", (10, 7, 5, 26.5), (25, 15, 30, 18), (60, 14, 30, 18))
+        self.assertIs(ocr._fix_bars(xheight), xheight)
+        # "-" satırın ortasında biter: taban çizgisi sayılmaz (gerçek okuma: "-" alt kenarı 30, "I" 35.5)
+        dash = _line("Part I - Overview", (10, 10, 40, 25), (60, 9, 5, 26.5), (75, 24, 8, 6), (95, 10, 80, 25))
+        self.assertIs(ocr._fix_bars(dash), dash)
+        bullet = _line("• I love it", (5, 18, 6, 6), (20, 9, 5, 26.5), (35, 10, 40, 25), (85, 10, 15, 25))
+        self.assertIs(ocr._fix_bars(bullet), bullet)
+        # "~" kısa bir büyük harf diye okundu ("N'"): ölçü olmaz
+        tilde = _line("I N' you", (21, 27.5, 5, 23.5), (36.5, 29.5, 16.5, 7), (62, 28, 52, 26.5))
+        self.assertIs(ocr._fix_bars(tilde), tilde)
+        # ayraç x yüksekliğindeki sözcüklerin arasında ama üst uzantılı harfli sözcük var: düzelir
+        lower = _line("home I blog", (10, 10, 60, 25), (80, 6, 4, 34), (95, 10, 45, 25))
+        self.assertEqual(ocr._fix_bars(lower).text, "home | blog")
+
+
+@unittest.skipUnless(Image is not None, "Pillow yok")
+class SecondPassFlowTests(unittest.TestCase):
+    """İkinci okumanın akışı, motor taklidiyle: ne zaman yapılır, ne verilir, hatası ne olur."""
+
+    def setUp(self):
+        self.calls = []
+        self.img = Image.new("RGB", (600, 300), (40, 42, 46))
+        ImageDraw.Draw(self.img).rectangle((100, 100, 300, 140), fill=(200, 200, 200))
+
+    def engine(self, second):
+        def run(pixels, w, h, pixel_format, language, cancel, deadline):
+            self.calls.append((len(pixels), w, h, pixel_format, language))
+            if len(self.calls) == 1:
+                return [("First line", [("First", 10, 10, 50, 20), ("line", 70, 10, 40, 20)])], "tr", 0.0
+            if isinstance(second, Exception):
+                raise second
+            return second, "tr", 0.0
+        return mock.patch.object(ocr, "_run_engine", run)
+
+    def probe(self):
+        return mock.patch.object(ocr, "_probe_engine", return_value=(True, 10000))
+
+    def test_the_second_pass_reads_contrast_stretched_gray_and_adds_what_the_first_missed(self):
+        second = [("First line", [("First", 10, 10, 50, 20), ("line", 70, 10, 40, 20)]), ("Missed", [("Missed", 10, 200, 60, 20)])]
+        with self.probe(), self.engine(second):
+            result = ocr.recognize_pil(self.img, language="en-US")
+        self.assertEqual(result.text, "First line\nMissed")
+        (n1, w1, h1, f1, l1), (n2, w2, h2, f2, l2) = self.calls
+        self.assertEqual((w1, h1, f1), (1200, 600, ocr._PIXEL_BGRA8))  # küçük görüntü 2x
+        self.assertEqual((w2, h2, f2, n2), (1200, 600, ocr._PIXEL_GRAY8, 1200 * 600))
+        self.assertEqual((l1, l2), ("en-US", "tr"))  # ikinci okuma ilkinin bulduğu dille
+        self.assertEqual(result.lines[1].rect, (5.0, 100.0, 30.0, 10.0))  # kaynak piksellere geri
+
+    def test_contrast_gray_is_stretched(self):
+        gray = ocr._contrast_gray(bytes([100, 100, 100, 0] * 50 + [120, 120, 120, 0] * 50), ocr._PIXEL_BGRA8, 10, 10)
+        self.assertEqual((min(gray), max(gray), len(gray)), (0, 255, 100))
+        self.assertEqual(ocr._contrast_gray(bytes([7] * 100), ocr._PIXEL_GRAY8, 10, 10), bytes([7] * 100))
+
+    def test_no_second_pass_when_the_first_was_slow_or_it_is_off(self):
+        with self.probe(), self.engine([]), mock.patch.object(ocr, "EXTRA_PASS_SECONDS", 0):
+            ocr.recognize_pil(self.img)
+        self.assertEqual(len(self.calls), 1)
+        self.calls.clear()
+        clock = iter([0.0] + [100.0] * 50)  # ilk okumanın başı, sonra 100 sn sonrası
+        with self.probe(), self.engine([]), mock.patch.object(ocr.time, "monotonic", lambda: next(clock)):
+            ocr.recognize_pil(self.img, timeout=None)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_a_failed_second_pass_keeps_the_first_but_cancel_cancels(self):
+        # motorun kendi "iptal"i (kullanıcı iptal etmedi), bellek yetmemesi, beklenmeyen hata: ilk okuma kalır
+        for error in (ocr.OcrError("timeout"), ocr.OcrError("failed"), ocr.OcrError("cancelled"), MemoryError(), ValueError("x")):
+            self.calls.clear()
+            with self.probe(), self.engine(error):
+                self.assertEqual(ocr.recognize_pil(self.img).text, "First line", repr(error))
+            self.assertEqual(len(self.calls), 2)
+        # kullanıcı ikinci okuma sürerken iptal etti
+        cancel = threading.Event()
+        self.calls.clear()
+
+        def cancel_in_second(*args):
+            self.calls.append(args)
+            if len(self.calls) == 1:
+                return [("First line", [("First", 10, 10, 50, 20)])], "tr", 0.0
+            cancel.set()
+            raise ocr.OcrError("cancelled")
+
+        with self.probe(), mock.patch.object(ocr, "_run_engine", cancel_in_second):
+            with self.assertRaises(ocr.OcrError) as caught:
+                ocr.recognize_pil(self.img, cancel=cancel)
+        self.assertEqual(caught.exception.code, "cancelled")
+        self.assertEqual(len(self.calls), 2)
+        # iptal iki okuma arasında
+        cancel = threading.Event()
+        self.calls.clear()
+
+        def first_then_cancel(*args):
+            self.calls.append(args)
+            cancel.set()
+            return [("First line", [("First", 10, 10, 50, 20)])], "tr", 0.0
+
+        with self.probe(), mock.patch.object(ocr, "_run_engine", first_then_cancel):
+            with self.assertRaises(ocr.OcrError):
+                ocr.recognize_pil(self.img, cancel=cancel)
+        self.assertEqual(len(self.calls), 1)
+
+
 @unittest.skipUnless(ENGINE, "Windows OCR motoru yok")
 class EngineTests(unittest.TestCase):
     def test_supported_and_languages(self):
@@ -413,13 +594,29 @@ class EngineTests(unittest.TestCase):
             seen.append((w, h))
             return real(pixels, w, h, *args)
 
-        with mock.patch.object(ocr, "_run_engine", spy):
+        with mock.patch.object(ocr, "_run_engine", spy), mock.patch.object(ocr, "EXTRA_PASS_SECONDS", 1000):
             result = ocr.recognize_pil(img, language=EN)
-        self.assertEqual(seen, [(640, 140)])
+        self.assertEqual(seen, [(640, 140)] * 2)  # ilk okuma + karşıtlığı gerilmiş ikinci okuma, aynı boyutta
         self.assertGreaterEqual(_hits(result, ["Tiny", "label", "314"]), 2, result.text)
         for line in result.lines:
             _inside(self, line.rect, 320, 70)
             _near_box(self, line.rect, boxes[0], 6)
+
+    @unittest.skipUnless(EN, "İngilizce OCR dili kurulu değil")
+    def test_a_real_capital_i_is_not_turned_into_a_bar(self):
+        # gerçek motorla: eski kural bunların çoğunda "I" harfini "|" yapıyordu
+        texts = ["I can see", "Part I - Overview", "\u2022 I love it", "Phase I = plan", "I need more", "When I saw it I left"]
+        wrong = []
+        for name in ("arial.ttf", "segoeui.ttf", "times.ttf", "verdana.ttf"):
+            for size in (22, 36):
+                font = _font(size, name)
+                for text in texts:
+                    img = Image.new("RGB", (int(size * len(text) * 0.8) + 40, size * 3), "white")
+                    ImageDraw.Draw(img).text((20, size // 2), text, fill="black", font=font)
+                    out = ocr.recognize_pil(img, language=EN).text
+                    if "|" in out:
+                        wrong.append((name, size, text, out))
+        self.assertEqual(wrong, [])
 
     def test_too_small(self):
         for size in ((39, 200), (200, 39), (0, 0)):
