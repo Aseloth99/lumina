@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Lumina's windows and the tray menu: the app's own commands and its events",
+  "windows": ["v*", "traymenu"],
+  "webviews": ["ui-*", "traymenu"],
+  "permissions": ["core:default"]
+}

@@ -1,0 +1,35 @@
+[package]
+name = "lu-image"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lu-core = { path = "../lu-core" }
+log.workspace = true
+serde.workspace = true
+chrono.workspace = true
+rayon = "1"
+# decoders of every format, metadata, animations
+imagia = { version = "0.4.0", default-features = false, features = ["std", "jpeg", "png", "webp", "tiff", "bmp", "gif", "avif", "heif", "jxl", "ico", "icns", "tga", "qoi", "pnm", "hdr", "exr", "dds", "psd", "jpeg2000", "raw", "metadata", "catch-panics"] }
+# libjpeg-turbo's speed for the format nearly every photo has, and the encoder with the best size
+mozjpeg = { version = "0.10.13", default-features = false }
+mozjpeg-sys = { version = "2.2.3", default-features = false, features = ["unwinding"] }
+libwebp-sys = "0.14.5"
+ravif = { version = "0.13", default-features = false, features = ["threading"] }
+oxipng = { version = "10.2.1", default-features = false }
+fast_image_resize = { version = "6.2.0", features = ["rayon"] }
+rgb = "0.8"
+imgref = "1"
+moxcms = { version = "0.9.3", features = ["in_place"] }
+resvg = "0.51"
+flate2 = "1"
+memchr = "2"
+zip = { version = "8.6", default-features = false, features = ["deflate"] }
+
+[target.'cfg(windows)'.dependencies.windows]
+workspace = true
+features = ["Win32_Foundation", "Win32_Graphics_Imaging", "Win32_System_Com", "Win32_System_Com_StructuredStorage"]
+
+[dev-dependencies]
+serde_json.workspace = true

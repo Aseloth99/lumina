@@ -1,3 +1,0 @@
-# Gelistirme ve derleme araclari (calisma zamaninda gerekmez)
--r requirements.txt
-pyinstaller==6.20.0

@@ -1,0 +1,224 @@
+[
+ {
+  "mark": {
+   "tool": "pen",
+   "points": [
+    [
+     1,
+     2
+    ]
+   ],
+   "colour": "#ff3b30",
+   "width": 3
+  },
+  "svg": "<path d=\"M1 2l0.01 0\" fill=\"none\" stroke=\"#ff3b30\" stroke-width=\"3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
+ },
+ {
+  "mark": {
+   "tool": "pen",
+   "points": [
+    [
+     1,
+     2
+    ],
+    [
+     30.5,
+     40.25
+    ]
+   ],
+   "colour": "#007aff",
+   "width": 2.5
+  },
+  "svg": "<path d=\"M1 2L30.5 40.25\" fill=\"none\" stroke=\"#007aff\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
+ },
+ {
+  "mark": {
+   "tool": "pen",
+   "points": [
+    [
+     1,
+     2
+    ],
+    [
+     11,
+     12
+    ],
+    [
+     21,
+     6
+    ],
+    [
+     40,
+     80.123
+    ]
+   ],
+   "colour": "bad\"",
+   "width": 4
+  },
+  "svg": "<path d=\"M1 2L6 7Q11 12 16 9Q21 6 30.5 43.06L40 80.12\" fill=\"none\" stroke=\"#ff3b30\" stroke-width=\"4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
+ },
+ {
+  "mark": {
+   "tool": "highlight",
+   "points": [
+    [
+     0,
+     20
+    ],
+    [
+     50,
+     20
+    ],
+    [
+     100,
+     24
+    ]
+   ],
+   "colour": "#ffcc00",
+   "width": 20
+  },
+  "svg": "<path d=\"M0 20L25 20Q50 20 75 22L100 24\" fill=\"none\" stroke=\"#ffcc00\" stroke-width=\"20\" stroke-opacity=\"0.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" style=\"mix-blend-mode:multiply\"/>"
+ },
+ {
+  "mark": {
+   "tool": "line",
+   "from": [
+    5,
+    5
+   ],
+   "to": [
+    95,
+    5
+   ],
+   "colour": "#ff3b30",
+   "width": 4
+  },
+  "svg": "<path d=\"M5 5L95 5\" fill=\"none\" stroke=\"#ff3b30\" stroke-width=\"4\" stroke-linecap=\"round\"/>"
+ },
+ {
+  "mark": {
+   "tool": "arrow",
+   "from": [
+    10,
+    10
+   ],
+   "to": [
+    110,
+    10
+   ],
+   "colour": "#ff3b30",
+   "width": 4
+  },
+  "svg": "<path d=\"M10 10L95.6 10\" fill=\"none\" stroke=\"#ff3b30\" stroke-width=\"4\" stroke-linecap=\"round\"/><path d=\"M110 10L92 19.9L95.6 10L92 0.1Z\" fill=\"#ff3b30\" stroke=\"#ff3b30\" stroke-width=\"1.6\" stroke-linejoin=\"round\"/>"
+ },
+ {
+  "mark": {
+   "tool": "arrow",
+   "from": [
+    100,
+    100
+   ],
+   "to": [
+    97,
+    96
+   ],
+   "colour": "#34c759",
+   "width": 6
+  },
+  "svg": "<path d=\"M100 100L98.44 97.92\" fill=\"none\" stroke=\"#34c759\" stroke-width=\"6\" stroke-linecap=\"round\"/><path d=\"M97 96L100.12 97.41L98.44 97.92L97.48 99.39Z\" fill=\"#34c759\" stroke=\"#34c759\" stroke-width=\"2.4\" stroke-linejoin=\"round\"/>"
+ },
+ {
+  "mark": {
+   "tool": "rect",
+   "x": 5,
+   "y": 6,
+   "w": 70,
+   "h": 80,
+   "colour": "#ff3b30",
+   "width": 4
+  },
+  "svg": "<rect x=\"5\" y=\"6\" width=\"70\" height=\"80\" rx=\"4\" fill=\"none\" stroke=\"#ff3b30\" stroke-width=\"4\"/>"
+ },
+ {
+  "mark": {
+   "tool": "rect",
+   "x": 5,
+   "y": 6,
+   "w": 70,
+   "h": 80,
+   "colour": "#ffffff",
+   "width": 4,
+   "fill": true
+  },
+  "svg": "<rect x=\"5\" y=\"6\" width=\"70\" height=\"80\" rx=\"4\" fill=\"#ffffff\"/>"
+ },
+ {
+  "mark": {
+   "tool": "ellipse",
+   "x": 5,
+   "y": 6,
+   "w": 71,
+   "h": 80,
+   "colour": "#ff3b30",
+   "width": 4
+  },
+  "svg": "<ellipse cx=\"40.5\" cy=\"46\" rx=\"35.5\" ry=\"40\" fill=\"none\" stroke=\"#ff3b30\" stroke-width=\"4\"/>"
+ },
+ {
+  "mark": {
+   "tool": "text",
+   "x": 10,
+   "y": 20,
+   "text": "Işık <1> & ğ\n\nson",
+   "size": 24,
+   "colour": "#000000"
+  },
+  "svg": "<text x=\"10\" y=\"43.52\" font-family=\"Segoe UI\" font-weight=\"600\" font-size=\"24\" fill=\"#000000\" xml:space=\"preserve\">Işık &lt;1&gt; &amp; ğ</text><text x=\"10\" y=\"103.52\" font-family=\"Segoe UI\" font-weight=\"600\" font-size=\"24\" fill=\"#000000\" xml:space=\"preserve\">son</text>"
+ },
+ {
+  "mark": {
+   "tool": "text",
+   "x": 10,
+   "y": 20,
+   "text": "Merhaba",
+   "size": 24,
+   "colour": "#ffcc00",
+   "plate": [
+    90.5,
+    30
+   ]
+  },
+  "svg": "<rect x=\"1.6\" y=\"14.96\" width=\"107.3\" height=\"40.08\" rx=\"7.2\" fill=\"#ffcc00\"/><text x=\"10\" y=\"43.52\" font-family=\"Segoe UI\" font-weight=\"600\" font-size=\"24\" fill=\"#000000\" xml:space=\"preserve\">Merhaba</text>"
+ },
+ {
+  "mark": {
+   "tool": "number",
+   "x": 50,
+   "y": 60,
+   "n": 12,
+   "size": 30,
+   "colour": "#af52de"
+  },
+  "svg": "<circle cx=\"50\" cy=\"60\" r=\"25.5\" fill=\"#af52de\"/><text x=\"50\" y=\"70.8\" text-anchor=\"middle\" font-family=\"Segoe UI\" font-weight=\"600\" font-size=\"30\" fill=\"#ffffff\">12</text>"
+ },
+ {
+  "mark": {
+   "tool": "blur",
+   "x": 1,
+   "y": 2,
+   "w": 3,
+   "h": 4
+  },
+  "svg": ""
+ },
+ {
+  "mark": {
+   "tool": "spot",
+   "x": 10,
+   "y": 20,
+   "w": 100,
+   "h": 50
+  },
+  "svg": "<path d=\"M0 0H400V300H0ZM10 20h100v50h-100Z\" fill=\"#000000\" fill-opacity=\"0.55\" fill-rule=\"evenodd\"/>"
+ }
+]

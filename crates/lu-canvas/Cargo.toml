@@ -1,0 +1,27 @@
+[package]
+name = "lu-canvas"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lu-core = { path = "../lu-core" }
+lu-image = { path = "../lu-image" }
+log.workspace = true
+serde.workspace = true
+libloading = "0.8"
+windows-core = "0.62.2"
+windows-numerics = "0.3"
+
+[dependencies.windows]
+workspace = true
+features = [
+  "Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common",
+  "Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common", "Win32_UI_WindowsAndMessaging", "Win32_System_Com", "Win32_System_Threading", "Win32_Security",
+  "Foundation_Numerics", "UI", "UI_Composition", "UI_Composition_Desktop", "Graphics_Effects", "System", "Win32_System_WinRT",
+  "Win32_System_WinRT_Composition", "Win32_System_WinRT_Graphics_Direct2D",
+]
+
+[dev-dependencies]
+imagia = { version = "0.4.0", default-features = false, features = ["std", "png"] }
+windows = { workspace = true, features = ["Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_System_LibraryLoader"] }

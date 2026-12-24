@@ -1,0 +1,82 @@
+[package]
+name = "lumina"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lumina: photos and videos on the screen at once"
+
+[lib]
+name = "lumina_lib"
+crate-type = ["rlib"]
+
+[features]
+# Embeds the built UI (../build) into the exe: cargo build --release -p lumina --features custom-protocol
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+lu-core = { path = "../crates/lu-core" }
+lu-image = { path = "../crates/lu-image" }
+lu-canvas = { path = "../crates/lu-canvas" }
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+# unstable: a window without a web view, and a web view as its child (the canvas shows the photo before the page exists)
+tauri = { version = "2", features = ["tray-icon", "image-png", "unstable"] }
+# Self-update (updater.rs). 3.6 switched its default TLS crypto to aws-lc-rs (needs cmake, a bigger exe): stay on 3.5.
+ureq = "~3.5"
+url = "2"
+ring = "0.17.14"
+webview2-com = "0.39"
+# libmpv travels compressed inside the exe
+zstd = { version = "0.13", default-features = false }
+# (the directions of a resized edge, which tauri itself does not hand on)
+tauri-runtime = "2"
+windows-core = "0.62.2"
+windows-future = "0.3.2"
+
+[dependencies.windows]
+workspace = true
+features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Globalization",
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Storage_Streams",
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Printing",
+    "Win32_Media_Audio",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_Storage_Xps",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Console",
+    "Win32_System_DataExchange",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_IO",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_System_WinRT",
+    "Win32_UI_ColorSystem",
+    "Win32_UI_Controls_Dialogs",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_WindowsAndMessaging",
+]
