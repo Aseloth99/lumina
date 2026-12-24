@@ -190,7 +190,7 @@ export function createMock(search: string): Backend {
     img.src = scenery(index, w, h);
     film =
       kind === "film" || (live && q.get("live") !== null)
-        ? { live: kind !== "film", open: true, paused: q.get("play") === null, ended: false, length: kind === "film" ? 83.4 : 2.9, at: kind === "film" ? 31.2 : 0.8, size: [w, h], soundOnly: false, slow: false, hasSound: true, audio: [{ id: 1, lang: "tur", title: null, codec: "aac", channels: 2, on: true, external: false }], subs: [{ id: 1, lang: "tur", title: "Türkçe", codec: "subrip", channels: null, on: false, external: false }], chapters: q.get("chapters") === null ? [] : [{ title: "Giriş", at: 0 }, { title: "Sahil", at: 24 }, { title: "Akşam", at: 58 }], speed: 1, muted: false, volume: s.volume, loop: false, a: null, b: null, resumed: null, cover: null }
+        ? { live: kind !== "film", open: true, paused: q.get("play") === null, ended: false, length: kind === "film" ? 83.4 : 2.9, at: kind === "film" ? 31.2 : 0.8, size: [w, h], soundOnly: false, slow: q.get("slow") !== null, hasSound: true, audio: [{ id: 1, lang: "tur", title: null, codec: "aac", channels: 2, on: true, external: false }], subs: [{ id: 1, lang: "tur", title: "Türkçe", codec: "subrip", channels: null, on: false, external: false }], chapters: q.get("chapters") === null ? [] : [{ title: "Giriş", at: 0 }, { title: "Sahil", at: 24 }, { title: "Akşam", at: 58 }], speed: 1, muted: false, volume: s.volume, loop: false, a: null, b: null, resumed: null, cover: null }
         : null;
     space && place(false);
   }

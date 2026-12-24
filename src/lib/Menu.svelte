@@ -126,7 +126,7 @@
           onmouseenter={(e) => over(i, e.currentTarget)}
           onclick={(e) => take(r, i, e.currentTarget)}
         >
-          {#if r.dot}<span class="dot" style:background={r.dot}></span>{:else if r.icon}<Icon name={r.icon} size={16} />{:else if checks}<span class="gap">{#if r.check}<Icon name="check" size={15} />{/if}</span>{/if}
+          {#if r.dot}<span class="dot" style:background={r.dot}></span>{:else if r.icon}<Icon name={r.icon} size={16} hued />{:else if checks}<span class="gap">{#if r.check}<Icon name="check" size={15} />{/if}</span>{/if}
           <span class="label">{r.label}</span>
           {#if r.check && (r.icon || r.dot)}<span class="check"><Icon name="check" size={15} /></span>{/if}
           {#if r.keys}<kbd>{r.keys}</kbd>{/if}
@@ -223,6 +223,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    padding-right: 2px; /* the last letter may reach over its own width (Kaldır) */
   }
   .gap {
     width: 15px;

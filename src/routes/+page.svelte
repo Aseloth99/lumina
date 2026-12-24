@@ -690,7 +690,7 @@
   :global(.calm *::after) {
     transition-duration: 0s !important;
   }
-  :global(.calm *:not(.spin, .wait i, .life, .osd, .go)) {
+  :global(.calm *:not(.spin, .halo, .wait i, .life, .osd, .go)) {
     animation-duration: 0s !important;
     animation-delay: 0s !important;
     animation-iteration-count: 1 !important;

@@ -85,7 +85,7 @@
     <nav aria-label={tr("settings")}>
       <h2>{tr("settings")}</h2>
       {#each SHEETS as p (p)}
-        <button class={{ on: page === p }} aria-current={page === p ? "page" : undefined} onclick={() => (store.sheet = p)}><Icon name={PAGE[p].icon} size={16} /><span>{tr(PAGE[p].key)}</span>{#if p === "update" && update.offer}<i class="dot"></i>{/if}</button>
+        <button class={{ on: page === p }} aria-current={page === p ? "page" : undefined} onclick={() => (store.sheet = p)}><Icon name={PAGE[p].icon} size={16} hued /><span>{tr(PAGE[p].key)}</span>{#if p === "update" && update.offer}<i class="dot"></i>{/if}</button>
       {/each}
       <span class="grow"></span>
       <p class="ver">Lumina {store.boot?.version ?? ""}</p>

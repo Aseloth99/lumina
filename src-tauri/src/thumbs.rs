@@ -39,7 +39,9 @@ pub struct Thumbs {
 fn key(path: &Path) -> Option<String> {
     let m = std::fs::metadata(path).ok()?;
     let t = m.modified().ok()?.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_nanos();
-    let text = format!("2|{EDGE}|{}|{}|{t}", lu_core::paths::key(path), m.len());
+    // 3: films held upright were drawn wrongly until 2.0.1 (included)
+    let made = if kinds::of(path).is_some_and(Kind::is_film) { 3 } else { 2 };
+    let text = format!("{made}|{EDGE}|{}|{}|{t}", lu_core::paths::key(path), m.len());
     let d = ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, text.as_bytes());
     Some(d.as_ref().iter().map(|b| format!("{b:02x}")).collect())
 }

@@ -124,7 +124,7 @@
             {:else}
               <Icon name="live" size={22} />
             {/if}
-            {#if f && (f.slow || !f.open)}<i class="spin"></i>{/if}
+            {#if f && (f.slow || !f.open)}<i class="halo"></i>{/if}
           </button>
           {#if f?.open}<Volume film={f} />{/if}
           <span class="divider"></span>
@@ -367,7 +367,8 @@
       transform: scale(1.55);
     }
   }
-  .spin {
+  /* round the button (not .spin: that is app.css's small 13 px one, whose size would win here) */
+  .halo {
     position: absolute;
     inset: -3px;
     border-radius: 50%;

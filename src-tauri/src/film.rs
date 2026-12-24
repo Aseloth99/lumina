@@ -64,6 +64,12 @@ const KEEP_EVERY: Duration = Duration::from_secs(10);
 /// What a film is drawn into at most; the card stretches the rest.
 const MOST_EDGE: f64 = 4096.0;
 
+/// The biggest size of this shape that the stage has room for.
+fn fitting(film: (u32, u32), stage: (u32, u32)) -> (u32, u32) {
+    let k = (stage.0 as f64 / film.0 as f64).min(stage.1 as f64 / film.1 as f64);
+    ((film.0 as f64 * k) as u32, (film.1 as f64 * k) as u32)
+}
+
 /// How a film is started.
 pub struct Start {
     pub show: u64,
@@ -163,11 +169,9 @@ impl Viewer {
                     f.sound_only = true;
                     f.seen = true;
                     self.stage.send(Cmd::Clear);
-                } else if let Some((w, h)) = size.filter(|_| !f.live) {
+                } else if let Some(size) = size.filter(|_| !f.live) {
                     // the first frame is drawn at the size it will have
-                    let (sw, sh) = self.stage_size();
-                    let k = (sw as f64 / w as f64).min(sh as f64 / h as f64);
-                    let want = ((w as f64 * k) as u32, (h as f64 * k) as u32);
+                    let want = fitting(size, self.stage_size());
                     f.surface = want;
                     if let Some(p) = &r.player {
                         p.resize(want.0, want.1);
@@ -177,13 +181,21 @@ impl Viewer {
                 self.read_tracks();
                 self.bump();
             }
-            News::Frame { id } if id == f.entry => {
+            News::Frame { id, size } if id == f.entry => {
                 if !f.seen {
                     f.seen = true;
+                    // the frame knows better than what the file said when it was opened
+                    let other = size.filter(|s| !f.live && f.size != Some(*s)).map(|s| (s, fitting(s, self.stage_size())));
+                    if let Some((size, want)) = other {
+                        (f.size, f.surface) = (Some(size), want);
+                    }
                     if !f.paused && f.came_by_browsing {
                         f.browsing = Some(Instant::now());
                     }
                     let (show, live, size) = (f.show, f.live, f.size);
+                    if let (Some((_, want)), Some(p)) = (other, &r.player) {
+                        p.resize(want.0, want.1);
+                    }
                     if self.wanted() == show {
                         if let Some(full) = size.filter(|_| !live) {
                             let mode = self.start_mode();

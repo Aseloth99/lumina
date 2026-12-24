@@ -184,7 +184,7 @@ fn script(h: isize, gpu: std::thread::JoinHandle<Result<Gpu>>, photo: String, fi
                     "surface".to_string()
                 }
                 mpv::News::Open { id, size, length } => format!("open {id} {size:?} {length:.2}"),
-                mpv::News::Frame { id } => format!("frame {id}"),
+                mpv::News::Frame { id, .. } => format!("frame {id}"),
                 mpv::News::Time(t) => {
                     _ = tx.send((Instant::now(), format!("time {t:.3}")));
                     return;

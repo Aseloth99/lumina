@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { hue } from "./hues";
+
   /** Line icons (24 px grid, 2 px stroke, round joins): the family's drawings plus Lumina's own. */
   const paths: Record<string, string> = {
     logo: '<circle cx="12" cy="12" r="8.6"/><path d="M16.15 9.6L16.15 19.53M16.15 14.4L7.55 19.36M12 16.79L3.4 11.83M7.85 14.4L7.85 4.47M7.85 9.6L16.45 4.64M12 7.21L20.6 12.17" stroke-width="1.5"/>',
@@ -106,7 +108,8 @@
     palette: '<path d="M12 3a9 9 0 0 0 0 18c1.4 0 2-1 2-2 0-1.3-1-1.6-1-3 0-1 .8-2 2-2h2a4 4 0 0 0 4-4c0-4-4-7-9-7z"/><path d="M7.5 11h.01M10 7h.01M14.5 7h.01"/>',
     music: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
   };
-  let { name, size = 16 }: { name: string; size?: number } = $props();
+  /** `hued`: in the icon's own colour (menus, the settings' pages). */
+  let { name, size = 16, hued = false }: { name: string; size?: number; hued?: boolean } = $props();
 </script>
 
 <svg
@@ -118,6 +121,7 @@
   stroke-width="2"
   stroke-linecap="round"
   stroke-linejoin="round"
+  style:color={hued ? hue(name) : undefined}
   aria-hidden="true"
 >
   {@html paths[name] ?? ""}

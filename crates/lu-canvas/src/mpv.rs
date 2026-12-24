@@ -274,6 +274,13 @@ struct Core {
 unsafe impl Send for Core {}
 unsafe impl Sync for Core {}
 
+/// `pixel`: how much wider than high one pixel is. `turned`: degrees.
+fn shown((w, h): (f64, f64), pixel: f64, turned: f64) -> (u32, u32) {
+    let (w, h) = if pixel >= 1.0 { (w * pixel, h) } else { (w, h / pixel.max(0.01)) };
+    let (w, h) = (w.round().max(1.0) as u32, h.round().max(1.0) as u32);
+    if (turned as i32).rem_euclid(180) == 90 { (h, w) } else { (w, h) }
+}
+
 impl Core {
     fn new(options: &[(&str, &str)]) -> Result<Core, String> {
         let lib = lib()?;
@@ -321,6 +328,24 @@ impl Core {
     fn run_later(&self, args: &[&str]) {
         // SAFETY: as above.
         Self::with_args(args, |p| unsafe { (self.lib.command_async)(self.h, 0, p) });
+    }
+
+    /// The size on the screen according to the file, before any frame was drawn. mpv's own `dwidth` still belongs to the film
+    /// before this one at that moment. None: sound only.
+    fn track_size(&self) -> Option<(u32, u32)> {
+        let of = |k: &str| self.number(&format!("current-tracks/video/{k}")).filter(|v| *v > 0.0);
+        self.get("current-tracks/video").filter(|t| t.len() > 2)?;
+        // some streams do not say it; the first frame will
+        let (w, h) = of("demux-w").zip(of("demux-h")).unwrap_or((1280.0, 720.0));
+        Some(shown((w, h), of("demux-par").unwrap_or(1.0), of("demux-rotation").unwrap_or(0.0)))
+    }
+
+    /// The size on the screen of the frame that was just drawn, as the file wants it: without the user's own turn.
+    fn frame_size(&self) -> Option<(u32, u32)> {
+        let size = self.number("dwidth").zip(self.number("dheight")).filter(|s| s.0 > 0.0 && s.1 > 0.0)?;
+        // it knows the shape of the pixels, but not that the phone was held upright
+        let turned = self.number("video-params/rotate").unwrap_or(0.0) - self.number("video-rotate").unwrap_or(0.0);
+        Some(shown(size, 1.0, turned))
     }
 
     /// Loads and says which number the events of this file carry.
@@ -386,8 +411,8 @@ pub enum News {
     Surface(Surface),
     /// The file is open: width and height as shown (None: sound only), length in seconds.
     Open { id: i64, size: Option<(u32, u32)>, length: f64 },
-    /// The first frame (also after a jump) is there.
-    Frame { id: i64 },
+    /// The first frame (also after a jump) is there. Its size is the sure one; `Open` had only the file's word for it.
+    Frame { id: i64, size: Option<(u32, u32)> },
     Time(f64),
     Length(f64),
     Paused(bool),
@@ -504,13 +529,10 @@ fn listen(core: &Core, alive: &AtomicBool, on: &dyn Fn(News)) {
                     open = false;
                 }
                 EV_LOADED => {
-                    let size = core.number("dwidth").zip(core.number("dheight")).map(|(w, h)| (w as u32, h as u32)).filter(|s| s.0 > 0 && s.1 > 0);
-                    // the picture's size is only sure with the first frame; the tracks know it already
-                    let size = size.or_else(|| core.number("current-tracks/video/demux-w").zip(core.number("current-tracks/video/demux-h")).map(|(w, h)| (w as u32, h as u32)));
                     open = true;
-                    on(News::Open { id, size, length: core.number("duration").unwrap_or(0.0) });
+                    on(News::Open { id, size: core.track_size(), length: core.number("duration").unwrap_or(0.0) });
                 }
-                EV_RESTART => on(News::Frame { id }),
+                EV_RESTART => on(News::Frame { id, size: core.frame_size() }),
                 EV_END => {
                     let end = &*(e.data as *const RawEnd);
                     // 4: an error; everything else was our own wish
@@ -590,6 +612,8 @@ impl Peek {
         let core = Core::new(&[
             ("vo", "libmpv"), ("ao", "null"), ("aid", "no"), ("sid", "no"), ("pause", "yes"), ("keep-open", "yes"), ("hwdec", "no"), ("config", "no"), ("load-scripts", "no"), ("ytdl", "no"),
             ("osd-level", "0"), ("vd-lavc-threads", "4"), ("demuxer-max-bytes", "8MiB"), ("demuxer-readahead-secs", "0"), ("sws-scaler", "fast-bilinear"), ("audio-display", "no"),
+            // drawing into memory cannot turn: it reads past the end of the picture then (garbage, or a crash). `draw` does it
+            ("video-rotate", "no"),
         ])?;
         let mut render = null_mut();
         let api = c"sw";
@@ -647,9 +671,13 @@ impl Peek {
     }
 
     fn draw(&mut self) -> Result<Option<Pixels>, String> {
-        let Some(size) = self.core.number("dwidth").zip(self.core.number("dheight")).map(|(w, h)| (w as u32, h as u32)).filter(|s| s.0 > 0 && s.1 > 0) else { return Ok(None) };
-        self.size = size;
-        let (w, h) = lu_image::pixels::fitting(size.0, size.1, self.edge.0.min(size.0), self.edge.1.min(size.1));
+        // mpv was told not to turn anything (see `open`)
+        let quarters = (self.core.number("current-tracks/video/demux-rotation").unwrap_or(0.0) / 90.0).round() as i32;
+        let Some(size) = self.core.number("dwidth").zip(self.core.number("dheight")).filter(|s| s.0 > 0.0 && s.1 > 0.0) else { return Ok(None) };
+        let shown = shown(size, 1.0, quarters as f64 * 90.0);
+        self.size = shown;
+        let (size, edge) = if quarters % 2 == 0 { (shown, self.edge) } else { ((shown.1, shown.0), (self.edge.1, self.edge.0)) };
+        let (w, h) = lu_image::pixels::fitting(size.0, size.1, edge.0.min(size.0), edge.1.min(size.1));
         // rows on 64 bytes, as the scaler likes them
         let row = (w as usize * 4).next_multiple_of(64);
         let mut raw = vec![0u8; row * h as usize + 64];
@@ -674,7 +702,8 @@ impl Peek {
         }
         let mut rgba: Vec<u8> = raw[skip..].chunks(row).take(h as usize).flat_map(|r| &r[..w as usize * 4]).copied().collect();
         rgba.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p[3] = 255);
-        Pixels::new(w, h, rgba, true).map(Some).map_err(|e| e.to_string())
+        let p = Pixels::new(w, h, rgba, true).map_err(|e| e.to_string())?;
+        Ok(Some(if quarters % 4 == 0 { p } else { p.turned(lu_image::Turn::default().then(quarters)) }))
     }
 }
 
