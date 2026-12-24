@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use app_shell::update::Updates;
 use lu_core::{favorites::Favorites, resume::Resume};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter};
@@ -12,9 +13,8 @@ use crate::fileops::Undo;
 use crate::load::{Loader, Pool};
 use crate::settings::{self, Settings};
 use crate::thumbs::Thumbs;
-use crate::updatestate::UpdateState;
 use crate::viewer::Viewer;
-use crate::{lock, tray};
+use crate::lock;
 
 pub struct AppState {
     pub app: AppHandle,
@@ -28,13 +28,9 @@ pub struct AppState {
     pub viewers: Mutex<Vec<Arc<Viewer>>>,
     /// What Ctrl+Z takes back, the newest last.
     pub undo: Mutex<Vec<Undo>>,
-    pub update: UpdateState,
-    pub declined_file: PathBuf,
-    /// Started by an update: the version it came from, "" otherwise.
-    pub updated_from: String,
+    pub update: Updates,
     /// `%LOCALAPPDATA%\Lumina`: the log, the update check's time stamp.
     pub dir: PathBuf,
-    pub menu: tray::MenuShared,
     /// Bumped by everything the tray and the update line must follow.
     pub kick: AtomicU64,
     pub quitting: AtomicBool,
@@ -50,14 +46,13 @@ pub struct AppState {
 pub const SETTINGS_EVENT: &str = "lu://settings";
 
 impl AppState {
-    pub fn new(app: AppHandle, settings: Settings, update: UpdateState, declined_file: PathBuf, updated_from: String) -> AppState {
+    pub fn new(app: AppHandle, settings: Settings, update: Updates) -> AppState {
         AppState {
             favorites: Mutex::new(Favorites::new(settings::config_dir().join("favorites.json"))),
             resume: Mutex::new(Resume::load(settings::data_dir().join("resume.json"))),
             thumbs: Thumbs::new(settings::data_dir().join("thumbs")),
-            app, settings, loader: Loader::default(), pool: Pool::new(), viewers: Mutex::default(), undo: Mutex::default(), update, declined_file, updated_from,
+            app, settings, loader: Loader::default(), pool: Pool::new(), viewers: Mutex::default(), undo: Mutex::default(), update,
             dir: settings::data_dir(),
-            menu: tray::MenuShared::new(),
             kick: AtomicU64::new(1),
             quitting: AtomicBool::new(false),
             worked: AtomicBool::new(false),

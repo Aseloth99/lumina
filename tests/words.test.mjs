@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
-import { lib, read } from "./load.mjs";
+import { lib, read, sentEvents } from "./load.mjs";
 const { dict } = await lib("i18n");
 const { COMMANDS, EVENTS } = await lib("backend");
 const holes = (s) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join();
@@ -23,10 +23,11 @@ test("page and app know the same commands and events", () => {
   const handler = lib.slice(lib.indexOf("generate_handler!["), lib.indexOf("]", lib.indexOf("generate_handler![") + 20));
   const known = [...handler.matchAll(/(?:commands|updater|tray|update)::(\w+)/g)].map((m) => m[1]).sort();
   assert.deepEqual([...COMMANDS].sort(), known);
-  const all = rust.map(([, t]) => t).join("\n");
-  for (const e of Object.values(EVENTS)) assert.ok(all.includes(`"${e}"`), e);
-  const sent = new Set([...all.matchAll(/"(lu:\/\/[\w-]+)"/g)].map((m) => m[1]));
-  assert.deepEqual([...sent].filter((e) => !Object.values(EVENTS).includes(e)), []);
+  const sent = sentEvents("lu");
+  for (const e of Object.values(EVENTS)) assert.ok(sent.has(e), e);
+  // (the shared package's notice window, and its one main window that opens Settings: there are none here)
+  const others = ["lu://toast", "lu://open-update", "lu://open-settings"];
+  assert.deepEqual([...sent].filter((e) => !Object.values(EVENTS).includes(e) && !others.includes(e)), []);
 });
 
 test("every word of the app is in the dictionary", () => {

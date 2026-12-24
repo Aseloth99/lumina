@@ -17,6 +17,8 @@ custom-protocol = ["tauri/custom-protocol"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+app-kit = { path = "../crates/app-kit" }
+app-shell = { path = "../crates/app-shell" }
 lu-core = { path = "../crates/lu-core" }
 lu-image = { path = "../crates/lu-image" }
 lu-canvas = { path = "../crates/lu-canvas" }
@@ -26,8 +28,6 @@ serde_json.workspace = true
 chrono.workspace = true
 # unstable: a window without a web view, and a web view as its child (the canvas shows the photo before the page exists)
 tauri = { version = "2", features = ["tray-icon", "image-png", "unstable"] }
-# Self-update (updater.rs). 3.6 switched its default TLS crypto to aws-lc-rs (needs cmake, a bigger exe): stay on 3.5.
-ureq = "~3.5"
 url = "2"
 ring = "0.17.14"
 webview2-com = "0.39"

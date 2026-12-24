@@ -4,9 +4,12 @@ use std::{io, path::{Path, PathBuf}, time::Duration};
 const TRIES: u32 = 12;
 const PAUSE: Duration = Duration::from_millis(80);
 
+/// A name nobody else uses. The clock alone is not enough: threads that wake at the same tick read the same time.
 fn beside(path: &Path) -> PathBuf {
-    let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
-    path.with_file_name(format!("~lumina-{:x}-{n:x}.tmp", std::process::id()))
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+    path.with_file_name(format!("~lumina-{:x}-{t:x}-{n:x}.tmp", std::process::id()))
 }
 
 /// The new content is complete before it takes the place of the old one. Virus scanners and Explorer hold a file for moments:
@@ -78,6 +81,27 @@ pub fn writable(folder: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn many_at_once_never_mix() {
+        let d = std::env::temp_dir().join(format!("lu-files-many-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let names: std::collections::HashSet<PathBuf> = std::thread::scope(|s| {
+            let all: Vec<_> = (0..8).map(|_| s.spawn(|| (0..2000).map(|_| beside(&d.join("x"))).collect::<Vec<_>>())).collect();
+            all.into_iter().flat_map(|h| h.join().unwrap()).collect()
+        });
+        assert_eq!(names.len(), 16_000);
+        std::thread::scope(|s| {
+            for n in 0..8u8 {
+                let f = d.join(format!("{n}.txt"));
+                s.spawn(move || (0..10).for_each(|_| replace(&f, &[n; 300]).unwrap()));
+            }
+        });
+        for n in 0..8u8 {
+            assert_eq!(std::fs::read(d.join(format!("{n}.txt"))).unwrap(), [n; 300]);
+        }
+        std::fs::remove_dir_all(d).unwrap();
+    }
 
     #[test]
     fn a_file_is_replaced_and_keeps_its_birthday() {

@@ -188,7 +188,7 @@
             </div>
           </section>
         {:else if page === "update"}
-          {#if update.offer}<UpdateCard />{/if}
+          {#if update.offer}<UpdateCard leave={() => (store.sheet = null)} />{/if}
           <section class="card">
             <h3 class="card-title"><Icon name="update" size={15} />{tr("groupUpdates")}</h3>
             <div class="row">

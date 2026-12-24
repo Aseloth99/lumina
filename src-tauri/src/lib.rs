@@ -3,49 +3,59 @@
 #![recursion_limit = "256"]
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::SeqCst;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use tauri::http::{Response, StatusCode, header};
 use tauri::{AppHandle, Manager};
 
 mod appstate;
 pub mod cli;
-mod cli_io;
 mod commands;
-mod dialogs;
 mod edit;
 mod fileops;
 mod film;
 mod folder;
 mod info;
 mod instance;
-mod lang;
+#[cfg(test)]
+mod kit_tests;
 mod load;
 mod look;
 mod mpvlib;
 mod ocr;
 mod pairs;
 mod peep;
-mod procs;
 mod reg;
-mod remote_notice;
 mod settings;
 mod shell;
+mod shellhost;
 mod system;
-mod tektik;
 mod thumbs;
 mod tray;
 mod update;
-mod updater;
-mod updatestate;
 mod viewer;
 
 pub use appstate::AppState;
-use updatestate::UpdateState;
 
 pub const IDENTIFIER: &str = "com.lumina.viewer";
-static STARTED: OnceLock<Instant> = OnceLock::new();
+
+// The parts all the apps share: crates/app-kit, and what needs Tauri in crates/app-shell. The names are used as if they
+// were this crate's own.
+pub(crate) use app_kit::log::tagged as log_tagged;
+pub(crate) use app_kit::{cli_io, dialogs, lang, remote_notice, tektik, updater, updatestate};
+use app_shell::start;
+
+app_kit::app! {
+    name: "Lumina",
+    version: env!("CARGO_PKG_VERSION"),
+    identifier: IDENTIFIER,
+    shortcut_id: "Lumina.Viewer",
+    env: "LUMINA",
+    events: "lu",
+    language: || settings::Settings::open().text("lang"),
+    removed: shell::leave,
+}
 
 /// What another thread left behind when it panicked is still better than ending the program.
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -75,14 +85,6 @@ pub fn quit(app: &AppHandle) {
     app.exit(0);
 }
 
-fn install_panic_log(dir: PathBuf) {
-    let before = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |p| {
-        update::log_tagged(&dir, "panic", &p.to_string().replace('\n', " "));
-        before(p);
-    }));
-}
-
 /// `log::warn!` and `log::error!` go into the same file.
 struct Log(PathBuf);
 
@@ -93,7 +95,7 @@ impl log::Log for Log {
 
     fn log(&self, r: &log::Record) {
         if self.enabled(r.metadata()) {
-            update::log_tagged(&self.0, r.target().split("::").last().unwrap_or("app"), &r.args().to_string().replace('\n', " "));
+            log_tagged(&self.0, r.target().split("::").last().unwrap_or("app"), &r.args().to_string());
         }
     }
 
@@ -157,9 +159,9 @@ fn follow(app: AppHandle, state: Arc<AppState>) {
         let now = state.kick.load(SeqCst);
         if now != seen {
             seen = now;
-            tray::update(&app);
+            app_shell::tray::update(&app);
         }
-        tray::menu_tick(&app, &state);
+        app_shell::tray::tick(&app);
         std::thread::sleep(Duration::from_millis(100));
     }
 }
@@ -172,24 +174,24 @@ pub fn run() {
     if let Some(code) = tektik::handle() {
         std::process::exit(code);
     }
-    STARTED.get_or_init(Instant::now);
+    start::begin();
     let args: Vec<String> = std::env::args().collect();
-    instance::wait_for_the_old_one(&args);
+    start::wait_for_previous_instance();
     let cwd = std::env::current_dir().unwrap_or_default();
     let letter = instance::Letter { paths: instance::paths_of(&args, &cwd), new_window: args.iter().any(|a| a == "--new-window") };
     if instance::hand_over(&letter) {
         return;
     }
     // only the one that stays counts as a start of a new version: three pictures opened at once are three processes
-    if !cfg!(debug_assertions) && updater::startup_guard(&args) {
+    if !cfg!(debug_assertions) && updater::startup_guard_showing(&args) {
         return;
     }
-    instance::set_app_id();
+    start::set_app_id();
     let mut context = tauri::generate_context!();
     context.config_mut().identifier = instance::identifier();
     let dir = settings::data_dir();
     _ = std::fs::create_dir_all(&dir);
-    install_panic_log(dir.clone());
+    app_kit::log::panics_go_to(&dir);
     if log::set_boxed_logger(Box::new(Log(dir.clone()))).is_ok() {
         log::set_max_level(log::LevelFilter::Info);
     }
@@ -250,36 +252,32 @@ pub fn run() {
             commands::export_end,
             commands::export,
             commands::read_text, commands::pair_photos, commands::pair_stop,
-            commands::tray_menu_state,
-            commands::tray_menu_action,
-            commands::tray_menu_size,
-            commands::tray_menu_hide,
+            app_shell::tray::tray_menu_state,
+            app_shell::tray::tray_menu_action,
+            app_shell::tray::tray_menu_size,
+            app_shell::tray::tray_menu_hide,
             commands::page_error,
-            update::get_update,
-            update::check_update_now,
-            update::start_update,
-            update::install_update_now,
-            update::cancel_update,
-            update::decline_update,
+            app_shell::update::get_update,
+            app_shell::update::check_update_now,
+            app_shell::update::start_update,
+            app_shell::update::install_update_now,
+            app_shell::update::cancel_update,
+            app_shell::update::decline_update,
             update::notice,
         ])
         .setup(move |app| {
-            let declined = settings::config_dir().join(updater::DECLINED_FILE);
-            let up = UpdateState::new();
-            up.set_declined(updater::read_declined(&declined, env!("CARGO_PKG_VERSION")));
-            let from = updater::updated_from(&std::env::args().collect::<Vec<_>>()).filter(|v| v != env!("CARGO_PKG_VERSION")).unwrap_or_default();
-            if !from.is_empty() {
-                update::log_tagged(&dir, "updater", &format!("updated from {from} to {}", env!("CARGO_PKG_VERSION")));
+            let up = app_shell::update::Updates::restore(&settings::config_dir(), &dir);
+            if !up.updated_from.is_empty() {
                 std::thread::spawn(shell::tell_explorer);
             }
             let settings = lock(&settings).take().ok_or("no settings")?;
-            let state = Arc::new(AppState::new(app.handle().clone(), settings, up, declined, from));
-            app.manage(state.clone());
+            let state = Arc::new(AppState::new(app.handle().clone(), settings, up));
+            app_shell::manage(app.handle(), &state);
             let letter = lock(&first).take().unwrap_or_default();
             viewer::create(&state, letter.paths.iter().map(|p| instance::long(p)).collect())?;
             let st = state.clone();
             instance::listen(move |l| viewer::arrived(&st, l));
-            tray::create(app.handle())?;
+            app_shell::tray::create(app.handle())?;
             let (h, st) = (app.handle().clone(), state.clone());
             std::thread::Builder::new().name("follow".into()).spawn(move || follow(h, st))?;
             let st = state.clone();
@@ -299,7 +297,7 @@ pub fn run() {
                     }
                 }
             })?;
-            update::spawn_update_loop(app.handle().clone(), state);
+            app_shell::update::spawn_loop(app.handle());
             Ok(())
         })
         .build(context)
@@ -314,10 +312,9 @@ pub fn run() {
             }
         }
         tauri::RunEvent::Exit => {
-            let up = STARTED.get().map(|t| t.elapsed()).unwrap_or_default();
             let done = h.try_state::<Arc<AppState>>().is_some_and(|s| s.worked.load(SeqCst));
-            if !cfg!(debug_assertions) && !update::EXITING_FOR_UPDATE.load(SeqCst) {
-                if done || up >= Duration::from_secs(10) {
+            if !cfg!(debug_assertions) && !start::exiting_for_update() {
+                if done || start::up() >= Duration::from_secs(10) {
                     updater::confirm_healthy();
                 } else {
                     updater::not_a_start();

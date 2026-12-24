@@ -6,11 +6,6 @@ pub fn free(wanted: &Path) -> PathBuf {
     free_with(wanted, |n| format!(" {n}"), |p| p.exists())
 }
 
-/// `name.jpg`, then `name (2).jpg` ...: how moved and copied files are named.
-pub fn free_moved(wanted: &Path) -> PathBuf {
-    free_with(wanted, |n| format!(" ({n})"), |p| p.exists())
-}
-
 fn free_with(wanted: &Path, tail: impl Fn(u32) -> String, taken: impl Fn(&Path) -> bool) -> PathBuf {
     if !taken(wanted) {
         return wanted.to_path_buf();

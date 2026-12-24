@@ -3,6 +3,8 @@
  * server without Tauri (screenshots, layout work) a mock answers instead. The mock is imported dynamically behind
  * `import.meta.env.DEV`, so a production build does not contain it.
  */
+import type { TrayMenuState, UpdateStatus } from "./api";
+
 /** Every command the app offers (tests/commands.test.mjs checks that both sides agree). */
 export const COMMANDS = [
   "boot",
@@ -129,6 +131,14 @@ export async function call<T = unknown>(cmd: Command, args?: Record<string, unkn
 }
 export async function on<T>(name: EventName, cb: (payload: T) => void): Promise<Off> {
   return (await backend()).on(name, cb as (p: never) => void);
+}
+export const onUpdate = (cb: (u: UpdateStatus) => void): Promise<Off> => on<UpdateStatus>("update", cb);
+/** (The tray's "Güncelle · vX" opens Settings through the "command" event here.) */
+export const onOpenUpdate = async (_cb: () => void): Promise<Off> => () => {};
+/** The tray menu's page: a new state, or (`shown`) that it is on the screen now. */
+export async function onMenu(cb: (state: TrayMenuState, shown: boolean) => void): Promise<Off> {
+  const offs = [await on<TrayMenuState>("menuState", (s) => cb(s, false)), await on<TrayMenuState>("menuShown", (s) => cb(s, true))];
+  return () => offs.forEach((f) => f());
 }
 /** The address of a small picture; "" before the first command was answered. */
 export const picture = (path: string): string => now?.picture(path) ?? "";

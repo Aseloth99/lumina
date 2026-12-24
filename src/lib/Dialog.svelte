@@ -28,6 +28,8 @@
   let box = $state<HTMLElement>();
   function key(e: KeyboardEvent) {
     if (e.key === "Escape") {
+      // an open list in the dialog closes first (it hears the key after this)
+      if (box?.querySelector("[aria-haspopup][aria-expanded='true']")) return;
       e.stopPropagation();
       onClose?.();
     } else if (e.key === "Tab" && box) {
@@ -59,13 +61,13 @@
 <style>
   .backdrop {
     position: fixed;
-    inset: var(--win-margin); /* the visible window, not its transparent frame */
-    border-radius: var(--win-radius);
+    inset: var(--win-margin, 0); /* the visible window, not its transparent frame */
+    border-radius: var(--win-radius, 0);
     z-index: 50;
     display: grid;
     place-items: center;
     padding: 20px;
-    background: rgba(0, 0, 0, 0.38);
+    background: var(--scrim, color-mix(in srgb, var(--lo) 55%, transparent)); /* (blurred by app.css, where the page can be) */
     animation: appear 0.14s;
   }
   .dialog {
@@ -74,8 +76,12 @@
     overflow: auto;
     padding: 18px 20px;
     gap: 14px;
-    background: var(--pop);
-    box-shadow: var(--pop-shadow);
+    background: var(--pop, var(--bg));
+    box-shadow: var(
+      --pop-shadow,
+      0 0 0 1px color-mix(in srgb, var(--lo) 60%, transparent),
+      0 14px 40px rgba(0, 0, 0, 0.3)
+    );
     animation: rise 0.2s cubic-bezier(0.2, 0.9, 0.3, 1);
   }
   .dialog.wide {
@@ -122,5 +128,16 @@
     justify-content: flex-end;
     flex-wrap: wrap;
     gap: 10px;
+  }
+  @keyframes appear {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(6px) scale(0.985);
+    }
   }
 </style>

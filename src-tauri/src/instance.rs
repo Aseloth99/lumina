@@ -10,7 +10,7 @@ use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{HSTRING, w};
+use windows::core::HSTRING;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Letter {
@@ -155,25 +155,6 @@ pub fn listen(on: impl Fn(Letter) + Send + Sync + 'static) {
             }
         }
     });
-}
-
-/// The taskbar id of the windows (1.x's: a pinned icon keeps belonging to them).
-pub fn set_app_id() {
-    // SAFETY: a constant string.
-    _ = unsafe { windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(w!("Lumina.Viewer")) };
-}
-
-/// After an update the new exe is started with `--wait-pid <old pid>`: let the old process end first.
-pub fn wait_for_the_old_one(args: &[String]) {
-    let Some(pid) = crate::updater::arg_value(args, "--wait-pid").and_then(|p| p.parse::<u32>().ok()) else { return };
-    // SAFETY: a handle opened and closed here.
-    unsafe {
-        use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
-        if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
-            WaitForSingleObject(h, 15_000);
-            _ = CloseHandle(h);
-        }
-    }
 }
 
 /// A long path as the few characters Explorer passes on are turned into its real one.

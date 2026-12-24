@@ -24,9 +24,6 @@ pub const BUNDLE: &[&str] = &["livp"];
 pub const FILM: &[&str] =
     &["mov", "mp4", "m4v", "webm", "mkv", "avi", "ts", "m2ts", "mts", "3gp", "ogv", "wmv", "flv", "mpeg", "mpg"];
 
-/// Formats whose files may move (which ones really do is known after opening).
-pub const MAY_MOVE: &[&str] = &["gif", "webp", "png", "apng", "avif", "avifs", "jxl", "heics"];
-
 pub fn ext(path: &Path) -> String {
     path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
 }

@@ -321,12 +321,6 @@ fn whole(s: Space) -> Space {
     Space { left: less(s.left), top: less(s.top), right: less(s.right), bottom: less(s.bottom), radius: if s.left <= e { 0.0 } else { s.radius }, edge: 0.0, round: 0.0, ..s }
 }
 
-pub fn set_webview_visible(window: &tauri::WebviewWindow, visible: bool) {
-    let _ = window.with_webview(move |wv| unsafe {
-        let _ = wv.controller().SetIsVisible(visible);
-    });
-}
-
 fn state_of(app: &AppHandle) -> Option<Arc<AppState>> {
     app.try_state::<Arc<AppState>>().map(|s| s.inner().clone())
 }

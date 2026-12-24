@@ -1,16 +1,16 @@
 //! Unattended ("Katılımsız") install and removal (Windows; per user, never asks for admin rights). The same module
-//! as the family's other Rust apps; the same behaviour as Lumina 1.x's `tektik.py` (same folder, same entry).
+//! as the family's other Rust apps; the same behaviour as SampleApp 1.x's `tektik.py` (same folder, same entry).
 //!
-//! A downloaded file whose name contains "Katılımsız" (Lumina-Katılımsız.exe, also with the browser's " (1)",
+//! A downloaded file whose name contains "Katılımsız" (SampleApp-Katılımsız.exe, also with the browser's " (1)",
 //! ASCII "Katilimsiz", a "Kat_l_ms_z" fallback name, and the first name "TekTik") installs
 //! itself without a question and starts the installed copy:
-//!   - %LOCALAPPDATA%\Programs\Lumina\Lumina.exe
-//!   - a Start menu and a desktop shortcut with the app id `Lumina.Viewer` (1.x's, which the app still sets: a pinned
+//!   - %LOCALAPPDATA%\Programs\SampleApp\SampleApp.exe
+//!   - a Start menu and a desktop shortcut with the app id `SampleApp.App` (1.x's, which the app still sets: a pinned
 //!     icon merges with the window, also one that 1.x made)
-//!   - an entry in Settings > Apps (HKCU; "Uninstall" runs `Lumina.exe --kaldir`)
+//!   - an entry in Settings > Apps (HKCU; "Uninstall" runs `SampleApp.exe --kaldir`)
 //!
 //! Under any other name the same exe is the portable app: both downloads are one file. An installed copy that
-//! updated itself fixes the listed version on its next start. Removing it keeps the settings (%APPDATA%\Lumina).
+//! updated itself fixes the listed version on its next start. Removing it keeps the settings (%APPDATA%\SampleApp).
 //!
 //! Testing: TEKTIK_TEST_KOK=<dir> puts the install folder, the shortcuts and the registry (kayit.json) under that
 //! folder, does not start the installed copy, answers every question with yes and logs the messages: nothing on the
@@ -21,17 +21,9 @@ use std::path::{Path, PathBuf};
 
 pub const KALDIR: &str = "--kaldir";
 pub const SESSIZ: &str = "--sessiz";
-const APP: &str = "Lumina";
-/// The id the shortcuts carry: the AppUserModelID the app sets for itself (lib.rs, as 1.x did). A test checks both.
-pub const APP_ID: &str = "Lumina.Viewer";
-/// tauri.conf.json `identifier`: the single-instance window of a running Lumina is named after it.
-#[cfg(test)]
-const IDENTIFIER: &str = crate::IDENTIFIER;
 const PUBLISHER: &str = "macik.com.tr";
 const ABOUT_URL: &str = "https://macik.com.tr";
 const TEST_ENV: &str = "TEKTIK_TEST_KOK";
-#[cfg(windows)]
-const UNINSTALL_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Lumina";
 #[cfg(windows)]
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
@@ -43,6 +35,15 @@ pub enum RegVal {
 }
 
 pub type Entry = BTreeMap<String, RegVal>;
+
+fn app() -> &'static str {
+    crate::app().name
+}
+
+#[cfg(windows)]
+fn uninstall_key() -> String {
+    format!("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{}", app())
+}
 
 /// "katılımsız" (or the first name "tektik") in the file name: case, spaces, dashes and the Turkish ı / İ do not
 /// matter, and a name whose Turkish letters became one other sign ("Kat_l_ms_z", "Kat.l.ms.z") counts too.
@@ -110,17 +111,17 @@ pub struct Setup {
 pub enum Ask {
     /// "Close it, then press Retry": Retry / Cancel
     Retry,
-    /// "Remove Lumina?": Yes / No
+    /// "Remove SampleApp?": Yes / No
     Confirm,
 }
 
 impl Setup {
     pub fn installed_exe(&self) -> PathBuf {
-        self.install_dir.join(format!("{APP}.exe"))
+        self.install_dir.join(format!("{}.exe", app()))
     }
 
     pub fn shortcuts(&self) -> [PathBuf; 2] {
-        [self.start_menu.join(format!("{APP}.lnk")), self.desktop.join(format!("{APP}.lnk"))]
+        [self.start_menu.join(format!("{}.lnk", app())), self.desktop.join(format!("{}.lnk", app()))]
     }
 
     /// The message in the app's language (`tr`): every text is a [Turkish, English] pair.
@@ -134,7 +135,7 @@ impl Setup {
             "failed" => ["{app} kurulamadı; kurulmadan açılıyor.\n\n{error}", "{app} could not be installed; it opens without installing.\n\n{error}"],
             _ => ["", ""],
         };
-        (if self.tr { tr } else { en }).replace("{app}", APP)
+        (if self.tr { tr } else { en }).replace("{app}", app())
     }
 }
 
@@ -151,6 +152,8 @@ pub trait System {
     fn delete_later(&mut self, folders: &[PathBuf]);
     fn make_shortcut(&mut self, lnk: &Path, target: &Path, app_id: &str) -> Result<(), String>;
     fn shortcut_target(&self, lnk: &Path) -> String;
+    /// The app's own `removed`: what else it put into the system (nothing in a test).
+    fn leave(&mut self, _install_dir: &Path) {}
 }
 
 pub trait Ui {
@@ -167,7 +170,7 @@ fn entry_values(s: &Setup, fresh: bool) -> Entry {
     if fresh {
         let t = target.display().to_string();
         let text = |v: String| RegVal::Text(v);
-        e.insert("DisplayName".into(), text(APP.into()));
+        e.insert("DisplayName".into(), text(app().into()));
         e.insert("Publisher".into(), text(PUBLISHER.into()));
         e.insert("URLInfoAbout".into(), text(ABOUT_URL.into()));
         e.insert("DisplayIcon".into(), text(format!("{t},0")));
@@ -200,7 +203,7 @@ fn today() -> String {
     format!("{y:04}{m:02}{d:02}")
 }
 
-/// Another install of Lumina (a setup program, an older or a hand-made install somewhere else) may write the SAME
+/// Another install of SampleApp (a setup program, an older or a hand-made install somewhere else) may write the SAME
 /// Settings > Apps entry and the same Start menu / desktop shortcut names. An entry whose folder is not ours belongs
 /// to it: it is never rewritten or deleted here.
 fn foreign(entry: &Option<Entry>, s: &Setup) -> bool {
@@ -317,7 +320,7 @@ pub fn install(s: &Setup, sys: &mut dyn System, ui: &mut dyn Ui, args: &[String]
         }
         let copied = (|| -> Result<(), String> {
             std::fs::create_dir_all(&s.install_dir).map_err(|e| e.to_string())?;
-            let part = s.install_dir.join(format!("{APP}.exe.yeni"));
+            let part = s.install_dir.join(format!("{}.exe.yeni", app()));
             std::fs::copy(&s.exe, &part).map_err(|e| e.to_string())?;
             std::fs::rename(&part, &target).map_err(|e| e.to_string())?;
             // CopyFileEx carried the download's "from the Internet" mark: the installed copy must not warn again.
@@ -384,7 +387,7 @@ pub fn refresh(s: &Setup, sys: &mut dyn System) {
 
 /// Removes the installed copy (the settings stay). Returns the exit code (0 = removed or cancelled).
 pub fn uninstall(s: &Setup, sys: &mut dyn System, ui: &mut dyn Ui, quiet: bool) -> i32 {
-    if !quiet && !ui.ask(&s.text("confirm_remove"), Ask::Confirm) {
+    if !quiet && !ui.ask(&(s.text("confirm_remove") + &(crate::app().removal_note)(s.tr)), Ask::Confirm) {
         return 0;
     }
     while !sys.running(std::slice::from_ref(&s.install_dir)).is_empty() {
@@ -395,6 +398,8 @@ pub fn uninstall(s: &Setup, sys: &mut dyn System, ui: &mut dyn Ui, quiet: bool) 
             return 0;
         }
     }
+    // the installed copy is closed: what the app put into the system itself goes while its program is still here
+    sys.leave(&s.install_dir);
     for (name, data) in sys.run_values() {
         if inside(&data, &s.install_dir) {
             sys.delete_run(&name);
@@ -415,9 +420,24 @@ pub fn uninstall(s: &Setup, sys: &mut dyn System, ui: &mut dyn Ui, quiet: bool) 
     0
 }
 
-/// The language of the messages: the app's own setting, "auto" or none = the Windows display language.
-fn turkish() -> bool {
-    crate::lang::ui_turkish(&crate::settings::Settings::open().text("lang"))
+/// A shortcut that starts the program with arguments (the Send To menu's).
+pub fn make_link(lnk: &Path, target: &Path, arguments: &str) -> Result<(), String> {
+    win::make_shortcut_with(lnk, target, crate::app().shortcut_id, arguments)
+}
+
+/// The shortcut is there and starts this program.
+pub fn link_is(lnk: &Path, target: &Path) -> bool {
+    lnk.is_file() && win::shortcut_target(lnk).eq_ignore_ascii_case(&target.to_string_lossy())
+}
+
+/// The program of a shortcut or a command line lies in this folder.
+pub fn lies_in(command: &str, dir: &Path) -> bool {
+    inside(command, dir)
+}
+
+/// The app runs already (its single-instance window is there).
+pub fn instance_running() -> bool {
+    win::instance_running(crate::app().identifier)
 }
 
 /// Called first thing in `run()`. `None` = carry on starting; `Some(code)` = this process did its job, exit.
@@ -425,7 +445,7 @@ pub fn handle() -> Option<i32> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let exe = std::env::current_exe().ok()?;
     let test_root = std::env::var_os(TEST_ENV).filter(|v| !v.is_empty()).map(PathBuf::from);
-    handle_with(&args, &exe, env!("CARGO_PKG_VERSION"), test_root)
+    handle_with(&args, &exe, crate::app().version, test_root)
 }
 
 pub fn handle_with(args: &[String], exe: &Path, version: &str, test_root: Option<PathBuf>) -> Option<i32> {
@@ -439,8 +459,8 @@ pub fn handle_with(args: &[String], exe: &Path, version: &str, test_root: Option
             let s = Setup {
                 version: version.into(),
                 exe: exe.into(),
-                app_id: APP_ID.into(),
-                install_dir: root.join("Programs").join(APP),
+                app_id: crate::app().shortcut_id.into(),
+                install_dir: root.join("Programs").join(app()),
                 start_menu: root.join("Baslat"),
                 desktop: root.join("Masaustu"),
                 tr: true,
@@ -458,24 +478,19 @@ pub fn handle_with(args: &[String], exe: &Path, version: &str, test_root: Option
             let s = Setup {
                 version: version.into(),
                 exe: exe.into(),
-                app_id: APP_ID.into(),
-                install_dir: local.join("Programs").join(APP),
+                app_id: crate::app().shortcut_id.into(),
+                install_dir: local.join("Programs").join(app()),
                 start_menu,
                 desktop,
                 // (only a process that shows a message needs it)
-                tr: acting && turkish(),
+                tr: acting && crate::lang::ui_turkish(&(crate::app().language)()),
             };
             (s, Box::new(win::WinSystem), Box::new(win::BoxUi))
         }
     };
     if removing {
         let quiet = args.iter().any(|a| a == SESSIZ);
-        let code = uninstall(&s, sys.as_mut(), ui.as_mut(), quiet);
-        // ("no" is also 0: then the entry in Settings > Apps is still there)
-        if code == 0 && test_root.is_none() && sys.read_uninstall().is_none_or(|e| theirs(&Some(e), &s)) {
-            crate::shell::leave(&s.install_dir);
-        }
-        return Some(code);
+        return Some(uninstall(&s, sys.as_mut(), ui.as_mut(), quiet));
     }
     if acting && !same(&s.exe, &s.installed_exe()) {
         return install(&s, sys.as_mut(), ui.as_mut(), args).then_some(0);
@@ -583,7 +598,7 @@ impl Ui for TestUi {
 
 #[cfg(windows)]
 pub mod win {
-    use super::{Ask, Entry, RegVal, System, Ui, RUN_KEY, UNINSTALL_KEY};
+    use super::{Ask, Entry, RegVal, System, Ui, RUN_KEY, app, uninstall_key};
     use std::os::windows::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
     use windows::core::{Interface, GUID, PCWSTR, PWSTR};
@@ -603,7 +618,7 @@ pub mod win {
         IShellLinkW, SHGetKnownFolderPath, ShellLink, FOLDERID_Desktop, FOLDERID_Programs, KF_FLAG_DONT_VERIFY,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        AllowSetForegroundWindow, MessageBoxW, ASFW_ANY, IDRETRY, IDYES, MB_ICONINFORMATION, MB_ICONQUESTION,
+        AllowSetForegroundWindow, FindWindowW, MessageBoxW, ASFW_ANY, IDRETRY, IDYES, MB_ICONINFORMATION, MB_ICONQUESTION,
         MB_ICONWARNING, MB_OK, MB_RETRYCANCEL, MB_SETFOREGROUND, MB_YESNO,
     };
 
@@ -637,6 +652,14 @@ pub mod win {
             let _ = CloseHandle(h);
             (ok && len > 0).then(|| String::from_utf16_lossy(&buf[..len as usize]))
         }
+    }
+
+    /// A copy of this app (installed or portable, any name) is running: the single-instance plugin's message window of
+    /// this identifier exists.
+    pub fn instance_running(identifier: &str) -> bool {
+        let class = wide(&format!("{identifier}-sic"));
+        let title = wide(&format!("{identifier}-siw"));
+        unsafe { FindWindowW(PCWSTR(class.as_ptr()), PCWSTR(title.as_ptr())) }.is_ok_and(|h| !h.is_invalid())
     }
 
     struct Com(bool);
@@ -700,7 +723,7 @@ pub mod win {
                 let d = wide_path(dir);
                 link.SetWorkingDirectory(PCWSTR(d.as_ptr())).map_err(err)?;
             }
-            let desc = wide(super::APP);
+            let desc = wide(app());
             link.SetDescription(PCWSTR(desc.as_ptr())).map_err(err)?;
             link.SetIconLocation(PCWSTR(t.as_ptr()), 0).map_err(err)?;
             if !app_id.is_empty() {
@@ -840,12 +863,16 @@ pub mod win {
     pub struct WinSystem;
 
     impl System for WinSystem {
+        fn leave(&mut self, install_dir: &Path) {
+            (crate::app().removed)(install_dir);
+        }
+
         fn read_uninstall(&self) -> Option<Entry> {
-            open(UNINSTALL_KEY, KEY_QUERY_VALUE).map(|k| unsafe {
+            open(&uninstall_key(), KEY_QUERY_VALUE).map(|k| unsafe {
                 let _ = RegCloseKey(k);
             })?;
             let mut e = Entry::new();
-            for (name, kind, data) in values(UNINSTALL_KEY) {
+            for (name, kind, data) in values(&uninstall_key()) {
                 if kind == REG_DWORD.0 && data.len() >= 4 {
                     e.insert(name, RegVal::Dword(u32::from_le_bytes([data[0], data[1], data[2], data[3]])));
                 } else if kind == REG_SZ.0 {
@@ -856,7 +883,7 @@ pub mod win {
         }
 
         fn write_uninstall(&mut self, values: &Entry) -> Result<(), String> {
-            let sub = wide(UNINSTALL_KEY);
+            let sub = wide(&uninstall_key());
             let mut key = HKEY::default();
             let rc = unsafe {
                 RegCreateKeyExW(
@@ -893,7 +920,7 @@ pub mod win {
         }
 
         fn delete_uninstall(&mut self) {
-            let sub = wide(UNINSTALL_KEY);
+            let sub = wide(&uninstall_key());
             unsafe {
                 let _ = RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(sub.as_ptr()));
                 let _ = windows::Win32::System::Registry::RegDeleteKeyW(HKEY_CURRENT_USER, PCWSTR(sub.as_ptr()));
@@ -901,7 +928,7 @@ pub mod win {
         }
 
         fn delete_uninstall_value(&mut self, name: &str) {
-            if let Some(key) = open(UNINSTALL_KEY, KEY_SET_VALUE) {
+            if let Some(key) = open(&uninstall_key(), KEY_SET_VALUE) {
                 let n = wide(name);
                 unsafe {
                     let _ = RegDeleteValueW(key, PCWSTR(n.as_ptr()));
@@ -964,7 +991,7 @@ pub mod win {
 
     impl Ui for BoxUi {
         fn ask(&mut self, text: &str, kind: Ask) -> bool {
-            let (t, title) = (wide(text), wide(super::APP));
+            let (t, title) = (wide(text), wide(app()));
             let style = match kind {
                 Ask::Retry => MB_RETRYCANCEL | MB_ICONWARNING,
                 Ask::Confirm => MB_YESNO | MB_ICONQUESTION,
@@ -974,7 +1001,7 @@ pub mod win {
         }
 
         fn tell(&mut self, text: &str) {
-            let (t, title) = (wide(text), wide(super::APP));
+            let (t, title) = (wide(text), wide(app()));
             unsafe {
                 MessageBoxW(None, PCWSTR(t.as_ptr()), PCWSTR(title.as_ptr()), MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
             }
@@ -1117,7 +1144,7 @@ mod tests {
     }
 
     fn temp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("lumina-tektik-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("sampleapp-tektik-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -1133,7 +1160,7 @@ mod tests {
     }
 
     fn setup(dir: &Path) -> Setup {
-        let download = dir.join("Downloads").join("Lumina-Katılımsız (1).exe");
+        let download = dir.join("Downloads").join("SampleApp-Katılımsız (1).exe");
         fake_exe(&download, b"new");
         for d in ["Start", "Desktop"] {
             std::fs::create_dir_all(dir.join(d)).unwrap();
@@ -1141,8 +1168,8 @@ mod tests {
         Setup {
             version: "1.0.21".into(),
             exe: download,
-            app_id: APP_ID.into(),
-            install_dir: dir.join("Programs").join("Lumina"),
+            app_id: crate::app().shortcut_id.into(),
+            install_dir: dir.join("Programs").join("SampleApp"),
             start_menu: dir.join("Start"),
             desktop: dir.join("Desktop"),
             tr: true,
@@ -1164,84 +1191,50 @@ mod tests {
     #[test]
     fn names_versions_and_paths() {
         for n in [
-            "Lumina-Katılımsız.exe",
-            "Lumina-Katılımsız (1).exe",
-            "lumina katılımsız.exe",
-            "LUMINA-KATILIMSIZ.EXE",
-            "Lumina-KATİLİMSİZ.exe",
-            "Lumina-Katilimsiz.exe",
-            "Lumina-Kat_l_ms_z.exe",
-            "Lumina-Kat.l.ms.z.exe",
-            "Lumina-TekTik.exe",
-            "lumina tek tık.exe",
-            "Lumina-Katılımsız (2).exe",
-            "Lumina - KATILIMSIZ.exe",
-            "İndirilen Lumina-Katılımsız.exe",
-            "Lumina-KATİLİMSİZ (1).EXE",
-            "Lumina-Kat_l_ms_z (1).exe",
+            "SampleApp-Katılımsız.exe",
+            "SampleApp-Katılımsız (1).exe",
+            "sampleapp katılımsız.exe",
+            "SAMPLEAPP-KATILIMSIZ.EXE",
+            "SampleApp-KATİLİMSİZ.exe",
+            "SampleApp-Katilimsiz.exe",
+            "SampleApp-Kat_l_ms_z.exe",
+            "SampleApp-Kat.l.ms.z.exe",
+            "SampleApp-TekTik.exe",
+            "sampleapp tek tık.exe",
+            "SampleApp-Katılımsız (2).exe",
+            "SampleApp - KATILIMSIZ.exe",
+            "İndirilen SampleApp-Katılımsız.exe",
+            "SampleApp-KATİLİMSİZ (1).EXE",
+            "SampleApp-Kat_l_ms_z (1).exe",
         ] {
             assert!(is_tektik_name(Path::new(n)), "{n}");
         }
-        for n in ["Lumina.exe", "lumina.exe", "Tektonik.exe", "TekTi.exe", "Katılım.exe", "Katalog-msz.exe"] {
+        for n in ["SampleApp.exe", "sampleapp.exe", "Tektonik.exe", "TekTi.exe", "Katılım.exe", "Katalog-msz.exe"] {
             assert!(!is_tektik_name(Path::new(n)), "{n}");
         }
         assert!(version_tuple("1.0.10") > version_tuple("1.0.9"));
         assert_eq!(version_tuple("1.0.10"), version_tuple("1.0.10.0"));
-        let d = Path::new(r"C:\Users\x\AppData\Local\Programs\Lumina");
-        assert!(inside(r#""C:\Users\x\AppData\Local\Programs\Lumina\Lumina.exe" --minimized"#, d));
-        assert!(inside(r"c:\users\x\appdata\local\programs\lumina\Lumina.exe --minimized", d));
-        assert!(!inside(r#""C:\Users\x\Downloads\Lumina.exe" --minimized"#, d));
-        assert!(!inside(r#""C:\Users\x\AppData\Local\Programs\Lumina2\Lumina.exe""#, d));
+        let d = Path::new(r"C:\Users\x\AppData\Local\Programs\SampleApp");
+        assert!(inside(r#""C:\Users\x\AppData\Local\Programs\SampleApp\SampleApp.exe" --minimized"#, d));
+        assert!(inside(r"c:\users\x\appdata\local\programs\sampleapp\SampleApp.exe --minimized", d));
+        assert!(!inside(r#""C:\Users\x\Downloads\SampleApp.exe" --minimized"#, d));
+        assert!(!inside(r#""C:\Users\x\AppData\Local\Programs\SampleApp2\SampleApp.exe""#, d));
         let t = today();
         assert_eq!(t.len(), 8);
         assert!(t.starts_with("20"), "{t}");
         // a Turkish capital İ in the profile must not shift the ".exe" cut (it panicked)
-        let tr = Path::new("C:\\Users\\İbrahim\\AppData\\Local\\Programs\\Lumina");
-        assert!(inside("C:\\Users\\İbrahim\\AppData\\Local\\Programs\\Lumina\\Lumina.exe", tr));
+        let tr = Path::new("C:\\Users\\İbrahim\\AppData\\Local\\Programs\\SampleApp");
+        assert!(inside("C:\\Users\\İbrahim\\AppData\\Local\\Programs\\SampleApp\\SampleApp.exe", tr));
         assert!(inside("C:\\Users\\İİbrahim\\x.EXE --y", Path::new("C:\\Users\\İİbrahim")));
-    }
-
-    #[test]
-    fn the_shortcuts_carry_the_apps_own_id_and_the_identifier_matches() {
-        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-        assert_eq!(conf["identifier"], IDENTIFIER);
-        // The app sets the same id for itself (as 1.x did), or a pinned icon stops merging with the window.
-        assert_eq!(APP_ID, "Lumina.Viewer");
-        assert!(include_str!("instance.rs").contains("SetCurrentProcessExplicitAppUserModelID(w!(\"Lumina.Viewer\"))"), "instance.rs sets the id");
     }
 
     #[test]
     fn the_messages_speak_both_languages() {
         let dir = temp("lang");
         let en = Setup { tr: false, ..setup(&dir) };
-        assert_eq!(en.text("confirm_remove"), "Remove Lumina from this computer?\nYour settings are kept.");
-        assert!(setup(&dir).text("busy_install").starts_with("Lumina şu an açık."));
+        assert_eq!(en.text("confirm_remove"), "Remove SampleApp from this computer?\nYour settings are kept.");
+        assert!(setup(&dir).text("busy_install").starts_with("SampleApp şu an açık."));
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// `run()` starts with the unattended install, before the update probation and the single instance (which
-    /// would hand a short-lived install process over to a running Lumina).
-    #[test]
-    fn the_install_is_the_first_thing_run_does() {
-        let src = include_str!("lib.rs");
-        let body = &src[src.find("pub fn run() {").expect("run()")..];
-        // only the command line branch (cli.rs) comes first: it never installs anything and never starts the app
-        let mut statements = body.lines().skip(1).map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("//"));
-        assert_eq!(statements.next(), Some("if let Some(code) = cli::from_env() {"));
-        assert_eq!(statements.next(), Some("std::process::exit(code);"));
-        assert_eq!(statements.next(), Some("}"));
-        assert_eq!(statements.next(), Some("if let Some(code) = tektik::handle() {"));
-        assert_eq!(body.lines().map(str::trim).skip_while(|l| !l.contains("tektik::handle()")).nth(1), Some("std::process::exit(code);"));
-        let at = body.find("tektik::handle()").unwrap();
-        for later in [
-            "STARTED.get_or_init",
-            "instance::wait_for_the_old_one(",
-            "updater::startup_guard(",
-            "instance::hand_over(",
-            "tauri::generate_context!()",
-        ] {
-            assert!(at < body.find(later).unwrap_or_else(|| panic!("{later} in run()")), "{later} runs first");
-        }
     }
 
     #[test]
@@ -1252,17 +1245,17 @@ mod tests {
         assert!(install(&s, &mut sys, &mut ui, &["--x".into()]));
         let target = s.installed_exe();
         assert_eq!(std::fs::read(&target).unwrap(), std::fs::read(&s.exe).unwrap());
-        assert!(!dir.join("Programs").join("Lumina").join("Lumina.exe.yeni").exists());
+        assert!(!dir.join("Programs").join("SampleApp").join("SampleApp.exe.yeni").exists());
         for lnk in s.shortcuts() {
             assert!(lnk.is_file(), "{}", lnk.display());
             assert!(same(Path::new(&win::shortcut_target(&lnk)), &target));
-            // no explicit app id (see APP_ID): the release identifier is nowhere in the file
+            // no explicit app id : the release identifier is nowhere in the file
             let raw = std::fs::read(&lnk).unwrap();
-            let id: Vec<u8> = IDENTIFIER.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            let id: Vec<u8> = crate::app().identifier.encode_utf16().flat_map(u16::to_le_bytes).collect();
             assert!(!raw.windows(id.len()).any(|w| w == id.as_slice()), "an app id in the shortcut");
         }
         let t = target.display().to_string();
-        assert_eq!(text(&sys.entry, "DisplayName"), "Lumina");
+        assert_eq!(text(&sys.entry, "DisplayName"), "SampleApp");
         assert_eq!(text(&sys.entry, "DisplayVersion"), "1.0.21");
         assert_eq!(text(&sys.entry, "UninstallString"), format!("\"{t}\" --kaldir"));
         assert_eq!(text(&sys.entry, "QuietUninstallString"), format!("\"{t}\" --kaldir --sessiz"));
@@ -1353,19 +1346,19 @@ mod tests {
     fn the_setup_programs_install_is_opened_and_its_entry_never_touched() {
         let dir = temp("nsis");
         let s = setup(&dir);
-        let nsis = dir.join("Local").join("Lumina");
-        fake_exe(&nsis.join("lumina.exe"), b"nsis");
+        let nsis = dir.join("Local").join("SampleApp");
+        fake_exe(&nsis.join("sampleapp.exe"), b"nsis");
         let q = |p: &Path| RegVal::Text(format!("\"{}\"", p.display()));
         let theirs = Entry::from([
             ("DisplayVersion".to_string(), RegVal::Text("1.0.19".into())),
             ("InstallLocation".to_string(), q(&nsis)),
-            ("DisplayIcon".to_string(), q(&nsis.join("lumina.exe"))),
+            ("DisplayIcon".to_string(), q(&nsis.join("sampleapp.exe"))),
             ("UninstallString".to_string(), q(&nsis.join("uninstall.exe"))),
         ]);
         let mut sys = Fake { entry: Some(theirs.clone()), ..Default::default() };
         let mut ui = Answers::default();
         assert!(install(&s, &mut sys, &mut ui, &["--x".to_string()]));
-        assert_eq!(sys.launched, vec![(nsis.join("lumina.exe"), vec!["--x".to_string()])]);
+        assert_eq!(sys.launched, vec![(nsis.join("sampleapp.exe"), vec!["--x".to_string()])]);
         assert!(!s.installed_exe().exists(), "no second copy");
         assert!(s.shortcuts().iter().all(|l| !l.exists()), "its shortcuts are not taken over");
         assert_eq!(sys.entry, Some(theirs.clone()));
@@ -1390,7 +1383,7 @@ mod tests {
         // still installed although its exe can't be found (an update in progress) or DisplayIcon is missing: its
         // folder and uninstaller say it is live, so nothing of it is touched and this copy runs as the portable app
         std::fs::write(nsis.join("uninstall.exe"), b"u").unwrap();
-        std::fs::remove_file(nsis.join("lumina.exe")).unwrap();
+        std::fs::remove_file(nsis.join("sampleapp.exe")).unwrap();
         let mut no_icon = theirs.clone();
         no_icon.remove("DisplayIcon");
         for entry in [theirs.clone(), no_icon] {
@@ -1467,21 +1460,21 @@ mod tests {
         let installed = Setup { exe: s.installed_exe(), version: "1.0.22".into(), ..setup(&dir) };
         refresh(&installed, &mut sys);
         assert_eq!(text(&sys.entry, "DisplayVersion"), "1.0.22");
-        assert_eq!(text(&sys.entry, "DisplayName"), "Lumina", "the other values stay");
-        let portable = Setup { exe: dir.join("Lumina.exe"), version: "9.0".into(), ..setup(&dir) };
+        assert_eq!(text(&sys.entry, "DisplayName"), "SampleApp", "the other values stay");
+        let portable = Setup { exe: dir.join("SampleApp.exe"), version: "9.0".into(), ..setup(&dir) };
         refresh(&portable, &mut sys);
         assert_eq!(text(&sys.entry, "DisplayVersion"), "1.0.22", "a portable copy does not touch it");
         // removed behind its back (the setup program's uninstaller deletes the shared entry): listed again
         let kept = sys.entry.take();
         refresh(&installed, &mut sys);
-        assert_eq!(text(&sys.entry, "DisplayName"), "Lumina");
+        assert_eq!(text(&sys.entry, "DisplayName"), "SampleApp");
         assert_eq!(text(&sys.entry, "DisplayVersion"), "1.0.22");
         refresh(&portable, &mut sys);
         sys.entry = kept;
 
-        // a Run value somebody made by hand for the installed copy
+        // "Açılışta Başlat" of the installed copy, exactly as the apps write it
         sys.run = vec![
-            ("Lumina".into(), format!("\"{}\"", s.installed_exe().display())),
+            ("SampleApp".into(), format!("\"{}\" --minimized", s.installed_exe().display())),
             ("Other".into(), r#""C:\Other\Other.exe""#.into()),
             ("Portable".into(), format!("\"{}\" --minimized", s.exe.display())),
         ];
@@ -1514,7 +1507,7 @@ mod tests {
         assert!(foreign.is_file());
         assert!(sys.entry.is_none());
         assert_eq!(sys.deleted, vec![vec![s.install_dir.clone()]]);
-        assert_eq!(ui.told, vec!["Lumina kaldırıldı.".to_string()]);
+        assert_eq!(ui.told, vec!["SampleApp kaldırıldı.".to_string()]);
         // a same-named shortcut of a portable copy is kept
         win::make_shortcut(&s.shortcuts()[1], &s.exe, "").unwrap();
         uninstall(&s, &mut Fake::default(), &mut Answers::default(), false);
@@ -1531,8 +1524,8 @@ mod tests {
     #[test]
     fn real_processes_and_delete_after_exit() {
         let dir = temp("real");
-        let folder = dir.join("Programs").join("Lumina");
-        let exe = folder.join("Lumina.exe");
+        let folder = dir.join("Programs").join("SampleApp");
+        let exe = folder.join("SampleApp.exe");
         fake_exe(&exe, b"");
         let mut child = std::process::Command::new(&exe)
             .args(["-n", "6", "127.0.0.1"])
@@ -1565,19 +1558,19 @@ mod tests {
     fn handle_end_to_end_under_a_test_root() {
         let dir = temp("handle");
         let root = dir.join("kok");
-        let download = dir.join("Lumina-Katılımsız.exe");
+        let download = dir.join("SampleApp-Katılımsız.exe");
         fake_exe(&download, b"v1");
         // a plain name just carries on and touches nothing
-        let plain = dir.join("Lumina.exe");
+        let plain = dir.join("SampleApp.exe");
         fake_exe(&plain, b"plain");
         assert_eq!(handle_with(&[], &plain, "1.0.21", Some(root.clone())), None);
         assert!(!root.join("Programs").exists());
         // install
         assert_eq!(handle_with(&["a".into()], &download, "1.0.21", Some(root.clone())), Some(0));
-        let installed = root.join("Programs").join("Lumina").join("Lumina.exe");
+        let installed = root.join("Programs").join("SampleApp").join("SampleApp.exe");
         assert!(installed.is_file());
-        assert!(root.join("Baslat").join("Lumina.lnk").is_file());
-        assert!(root.join("Masaustu").join("Lumina.lnk").is_file());
+        assert!(root.join("Baslat").join("SampleApp.lnk").is_file());
+        assert!(root.join("Masaustu").join("SampleApp.lnk").is_file());
         let ledger = load(&root.join("kayit.json"));
         assert_eq!(text(&ledger.uninstall, "DisplayVersion"), "1.0.21");
         assert_eq!(ledger.log[0][0], "launch");
@@ -1590,7 +1583,7 @@ mod tests {
         assert!(ledger.uninstall.is_none());
         let kinds: Vec<String> = ledger.log.iter().map(|e| e[0].as_str().unwrap_or("").to_string()).collect();
         assert_eq!(kinds, vec!["launch", "ask", "tell"]);
-        assert!(!root.join("Baslat").join("Lumina.lnk").exists());
+        assert!(!root.join("Baslat").join("SampleApp.lnk").exists());
         let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
         while std::time::Instant::now() < until && installed.parent().unwrap().exists() {
             std::thread::sleep(std::time::Duration::from_millis(250));

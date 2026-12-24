@@ -17,7 +17,7 @@ use lu_image::markup::Mark;
 use lu_image::save;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tauri::{AppHandle, State, Webview};
+use tauri::{State, Webview};
 
 use crate::appstate::AppState;
 use crate::edit::{self, What};
@@ -50,7 +50,7 @@ pub fn boot(s: S, w: Webview) -> Done<Value> {
     v.page_ready();
     s.worked.store(true, SeqCst);
     Ok(json!({
-        "n": v.n, "version": env!("CARGO_PKG_VERSION"), "settings": s.settings.all(), "state": v.describe(), "list": v.list_json(), "update": update::update_status(&s), "turkish": crate::lang::turkish(),
+        "n": v.n, "version": env!("CARGO_PKG_VERSION"), "settings": s.settings.all(), "state": v.describe(), "list": v.list_json(), "update": update::status(&s), "turkish": crate::lang::turkish(),
         "calm": s.calm.load(SeqCst), "dark": crate::look::system_dark(), "factor": v.factor(), "dev": cfg!(debug_assertions),
     }))
 }
@@ -453,7 +453,7 @@ pub fn save_as(s: S, w: Webview) -> Done<Option<String>> {
     if !i.kind.is_film() {
         filters.extend([("JPEG", "*.jpg"), ("PNG", "*.png"), ("WebP", "*.webp"), ("AVIF", "*.avif"), ("JPEG XL", "*.jxl"), ("TIFF", "*.tif"), ("BMP", "*.bmp")]);
     }
-    let Some(to) = dialogs::save(t("Farklı Kaydet", "Save As"), &own, &filters, &folder, owner(&v)) else { return Ok(None) };
+    let Some(to) = dialogs::save(t("Farklı Kaydet", "Save As"), &own, &filters, Some(&folder), owner(&v)) else { return Ok(None) };
     if paths::same(&to, &i.path) {
         return Err("same_file".into());
     }
@@ -711,7 +711,7 @@ pub fn export(s: S, w: Webview, options: save::Export, paths: Option<Vec<String>
     if items.len() == 1 {
         let name = paths::name(&names::free(&start.join(format!("{}.{ext}", paths::stem(&first.path)))));
         let pattern = format!("*.{ext}");
-        let Some(to) = dialogs::save(t("Dışa Aktar", "Export"), &name, &[(&ext.to_uppercase(), &pattern)], &start, owner(&v)) else { return Ok(None) };
+        let Some(to) = dialogs::save(t("Dışa Aktar", "Export"), &name, &[(&ext.to_uppercase(), &pattern)], Some(&start), owner(&v)) else { return Ok(None) };
         if paths::same(&to, &first.path) {
             return Err("same_file".into());
         }
@@ -792,30 +792,8 @@ pub fn pair_stop() {
     PAIR_STOP.store(true, SeqCst);
 }
 
-// ------------------------------------------------------------------------------------------------ the tray's menu
-
-#[tauri::command]
-pub fn tray_menu_state(app: AppHandle) -> Option<crate::tray::MenuState> {
-    crate::tray::menu_state_now(&app)
-}
-
-#[tauri::command]
-pub fn tray_menu_action(app: AppHandle, id: String) {
-    crate::tray::menu_action(&app, &id);
-}
-
-#[tauri::command]
-pub fn tray_menu_size(app: AppHandle, width: u32, height: u32) {
-    crate::tray::set_menu_size(&app, width, height);
-}
-
-#[tauri::command]
-pub fn tray_menu_hide(app: AppHandle) {
-    crate::tray::hide_menu(&app);
-}
-
 /// Something in the page went wrong: into the log, where it can be found.
 #[tauri::command]
 pub fn page_error(s: S, text: String) {
-    crate::update::log_tagged(&s.dir, "page", &text.chars().take(800).collect::<String>());
+    crate::log_tagged(&s.dir, "page", &text.chars().take(800).collect::<String>());
 }
