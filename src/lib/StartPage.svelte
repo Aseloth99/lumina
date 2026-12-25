@@ -23,7 +23,7 @@
 </script>
 
 <div class="start" role="presentation">
-  <div class="mark" aria-hidden="true"><i></i><i></i><i></i><Icon name="logo" size={58} /></div>
+  <div class="mark living" aria-hidden="true"><i></i><i></i><i></i><Icon name="logo" size={58} /></div>
   <h1>{tr("startTitle")}</h1>
   <p>{tr("startHint")}</p>
   <div class="acts">

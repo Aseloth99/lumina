@@ -27,6 +27,7 @@
   import { marking } from "#lib/marking.svelte.ts";
   import { pictureRows, startRows } from "#lib/menus.ts";
   import { applyLook } from "#lib/prefs.ts";
+  import { calm } from "#lib/calm.ts";
   import { again, pane, setSpace, type Space } from "#lib/stage.svelte.ts";
   import { store } from "#lib/store.svelte.ts";
   import { tr, tx } from "#lib/tr.ts";
@@ -34,6 +35,7 @@
   import { update } from "#lib/update.svelte.ts";
 
   onMount(() => {
+    calm();
     const oops = (e: ErrorEvent | PromiseRejectionEvent) => {
       const what = "reason" in e ? e.reason : (e.error ?? e.message);
       void call("page_error", { text: String((what as Error)?.stack ?? what).slice(0, 800) }).catch(() => {});
@@ -538,6 +540,10 @@
     box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
     pointer-events: none;
     animation: turn 7s linear infinite;
+  }
+  /* music may play for hours: once nobody is at the window it turns in steps (calm.ts) */
+  :global(:root[data-calm]) .disc {
+    animation-timing-function: steps(70);
   }
   .disc.still {
     animation-play-state: paused;

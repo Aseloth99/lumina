@@ -2204,7 +2204,7 @@ dependencies = [
 
 [[package]]
 name = "lu-canvas"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "imagia",
  "libloading 0.8.9",
@@ -2219,7 +2219,7 @@ dependencies = [
 
 [[package]]
 name = "lu-core"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "chrono",
  "serde",
@@ -2228,7 +2228,7 @@ dependencies = [
 
 [[package]]
 name = "lu-image"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "chrono",
  "fast_image_resize",
@@ -2255,7 +2255,7 @@ dependencies = [
 
 [[package]]
 name = "lumina"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "app-kit",
  "app-shell",

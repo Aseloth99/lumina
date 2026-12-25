@@ -16,6 +16,7 @@ fn beside(path: &Path) -> PathBuf {
 /// it is tried for a second.
 pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let tmp = beside(path);
+    let had = path.exists();
     let written = (|| {
         use io::Write;
         let mut f = std::fs::File::create(&tmp)?;
@@ -23,7 +24,8 @@ pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
         f.sync_data()
     })();
     let done = written.and_then(|()| patiently(|| over(&tmp, path)));
-    if done.is_err() {
+    // (Windows may have taken the old one away before it failed: then the new one is all there is, and it stays)
+    if done.is_err() && (!had || path.exists()) {
         let _ = std::fs::remove_file(&tmp);
     }
     done
