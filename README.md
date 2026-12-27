@@ -33,7 +33,7 @@ Version 2 is a rewrite in Rust (Tauri 2 with a Svelte 5 interface). It keeps the
   previous picture are ready before you ask for them.
 - **Live Photo and Motion Photo** are recognised by themselves: videos inside the file (Google, Samsung, HEIC), `.livp` archives,
   and `IMG_1234.HEIC` + `IMG_1234.MOV` pairs. Hold or click **LIVE** to play them.
-- **Gallery** (`G`): the whole folder by days, with the length of the videos. Select many files with `Ctrl` and `Shift`.
+- **Gallery** (`G`): the whole folder by days, every picture in its own shape and nothing cut off (or in squares, if you like them better), with the length of the videos. Select many files with `Ctrl` and `Shift`.
 - **Edit** (`E`): light, colour, sharpness, straighten, crop, with undo for every step and a comparison with the original.
 - **Mark up** (`P`): pen, highlighter, arrow, line, rectangle, ellipse, text, numbers, a spotlight and blur.
 - **Copy text** (`T`): the text in a photo can be selected with the mouse, right on the picture. Read by Windows, without a network.

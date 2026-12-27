@@ -32,7 +32,7 @@ görüntüleri ve bilinen video dosyaları. Ayrıca düzenler, üzerine işaret 
 - **Hızlı.** Fotoğrafı ekran kartı kendi katmanına çizer, arayüzü beklemez. Sonraki ve önceki fotoğraf siz istemeden hazırdır.
 - **Canlı Fotoğraf ve Motion Photo** kendiliğinden tanınır: dosyanın içindeki videolar (Google, Samsung, HEIC), `.livp` arşivleri ve
   `IMG_1234.HEIC` + `IMG_1234.MOV` çiftleri. Oynatmak için **CANLI** düğmesine basın.
-- **Galeri** (`G`): bütün klasör günlere ayrılmış olarak, videoların süreleriyle. `Ctrl` ve `Shift` ile çok sayıda dosya seçilir.
+- **Galeri** (`G`): bütün klasör günlere ayrılmış olarak; her resim kendi biçiminde ve kırpılmadan (isterseniz kareler hâlinde), videolar süreleriyle. `Ctrl` ve `Shift` ile çok sayıda dosya seçilir.
 - **Düzenle** (`E`): ışık, renk, keskinlik, düzleştirme, kırpma. Her adım geri alınabilir, özgün hâliyle karşılaştırılabilir.
 - **İşaretle** (`P`): kalem, fosforlu kalem, ok, çizgi, dikdörtgen, elips, metin, numara, spot ışığı ve bulanıklaştırma.
 - **Metni Kopyala** (`T`): fotoğraftaki yazı fotoğrafın üzerinde fareyle seçilir. Yazıyı Windows okur, internet gerekmez.

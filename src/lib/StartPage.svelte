@@ -15,7 +15,7 @@
     void call<string[]>("recent")
       .then((l) => {
         recent = l.slice(0, 6);
-        for (const p of recent) off.push(small(p, 0, (s) => (pics[p] = s)));
+        for (const p of recent) off.push(small(p, 0, false, (s) => (pics[p] = s)));
       })
       .catch(() => {});
     return () => off.forEach((f) => f());

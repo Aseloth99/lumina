@@ -1,12 +1,13 @@
 <script lang="ts">
   /** Every file of the list as tiles, a day at a time. Only what is in sight exists on the page. */
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import Icon from "./Icon.svelte";
   import Thumb from "./Thumb.svelte";
   import { galleryNow } from "./actions";
   import { dayText, size } from "./format";
-  import { choose, grid, nameOf, pathOf, visible } from "./gallery";
+  import { choose, grid, nameOf, pathOf, stay, visible, type Grid } from "./gallery";
   import { galleryRows } from "./menus";
+  import { shapes } from "./shapes.svelte";
   import { pane } from "./stage.svelte";
   import { store } from "./store.svelte";
   import { tip } from "./tip.svelte";
@@ -19,7 +20,10 @@
   let top = $state(0);
   const rows = $derived(store.list.rows);
   const inner = $derived(Math.max(100, width - 32));
-  const g = $derived(grid(rows, inner, Number(store.settings.gallery_thumb) || 160, !!store.settings.gallery_group));
+  /** The gallery view: whole pictures in rows, instead of squares. */
+  const whole = $derived(!!store.settings.gallery_rows);
+  const forms = $derived(whole ? shapes.of(rows, store.list.folder) : null);
+  const g = $derived(grid(rows, inner, Number(store.settings.gallery_thumb) || 160, !!store.settings.gallery_group, forms));
   const seen = $derived(visible(g, top - 300, top + height + 300));
   const heads = $derived(g.heads.filter((h) => h.y > top - 340 && h.y < top + height + 300));
   const total = $derived(store.chosenRows.reduce((n, r) => n + r[2], 0));
@@ -30,17 +34,71 @@
     galleryNow.grid = g;
     galleryNow.page = height;
   });
+  /** (the page's own word about it comes a frame later) */
+  function scroll(to: number): void {
+    if (!view) return;
+    view.scrollTop = Math.max(0, to);
+    top = view.scrollTop;
+  }
   // the tile the keys stand on stays in sight
   $effect(() => {
-    const t = g.tiles[store.cursor];
-    if (!t || !view) return;
-    if (t.y - 46 < view.scrollTop) view.scrollTop = Math.max(0, t.y - 46);
-    else if (t.y + g.side + 14 > view.scrollTop + height) view.scrollTop = t.y + g.side + 14 - height;
+    const at = store.cursor;
+    untrack(() => {
+      const t = g.tiles[at];
+      if (!t || !view) return;
+      if (t.y - 46 < view.scrollTop) scroll(t.y - 46);
+      else if (t.y + t.h + 14 > view.scrollTop + height) scroll(t.y + t.h + 14 - height);
+    });
   });
+
+  // the rows wait a moment for the pictures' shapes, so that they do not move right after
+  // svelte-ignore state_referenced_locally
+  let ready = $state(!whole);
+  $effect(() => {
+    if (!whole) return void (ready = true);
+    const [files, folder] = [rows, store.list.folder];
+    let over = false;
+    const late = setTimeout(() => (ready = true), 400);
+    void shapes.ask(files, folder, untrack(() => store.cursor), () => over).then(() => (ready = true));
+    return () => {
+      over = true;
+      clearTimeout(late);
+    };
+  });
+
+  // whatever lays the tiles out anew (size, view, day, a file more or less): what is in sight stays there
+  let before: { g: Grid; rows: typeof rows; view: string } | null = null;
+  $effect(() => {
+    const now = { g, rows, view: `${whole}${!!store.settings.gallery_group}` };
+    const old = before;
+    before = now;
+    if (!old || old.g === g || !view) return;
+    const box = view;
+    untrack(() => {
+      const names = old.rows === rows ? null : new Map(rows.map((r, i) => [r[0], i]));
+      const same = (i: number) => (names ? (names.get(old.rows[i][0]) ?? -1) : i);
+      const was = top;
+      const to = stay(old.g, g, was, height, store.cursor, same);
+      if (Math.abs(to - box.scrollTop) > 0.5) scroll(to);
+      if (old.view !== now.view && !names) glide(old.g, was, top);
+    });
+  });
+  /** Another view: every tile goes from its old place to the new one. */
+  function glide(old: Grid, was: number, is: number): void {
+    if (store.calm) return;
+    void tick().then(() => {
+      for (const el of view?.querySelectorAll<HTMLElement>(".tile") ?? []) {
+        const [a, b] = [old.tiles[Number(el.dataset.i)], g.tiles[Number(el.dataset.i)]];
+        if (!a || !b || Math.abs(a.y - was - (b.y - is)) > height * 2) continue;
+        const place = (t: typeof a, y: number) => ({ left: `${t.x}px`, top: `${y}px`, width: `${t.w}px`, height: `${t.h}px` });
+        el.animate([place(a, a.y - was + is), place(b, b.y)], { duration: 340, easing: "cubic-bezier(0.2, 0.9, 0.3, 1)" });
+      }
+    });
+  }
   onMount(() => {
     void tick().then(() => {
       const t = g.tiles[store.cursor];
-      if (t && view) view.scrollTop = Math.max(0, t.y - height / 2 + g.side / 2);
+      if (t) scroll(t.y - height / 2 + t.h / 2);
     });
     const timer = setTimeout(() => (fresh = false), 700);
     return () => {
@@ -118,15 +176,16 @@
       </div>
     {/if}
     <div class="field-of-tiles" role="presentation" style:height="{g.height + 20}px" onmousedown={(e) => e.target === e.currentTarget && (store.chosen = new Set())}>
-      {#each heads as h (h.from)}
+      {#each ready ? heads : [] as h (h.from)}
         <div class="head" style:top="{h.y}px"><b>{dayText(h.day, store.lang)}</b><span>{trf("filesN", { n: h.to - h.from })}</span></div>
       {/each}
-      {#each g.tiles.slice(seen[0], seen[1]) as t, k (rows[t.i][0])}
+      {#each ready ? g.tiles.slice(seen[0], seen[1]) : [] as t, k (rows[t.i][0])}
         {const r = $derived(rows[t.i])}
         {const p = $derived(pathOf(r, store.list.folder))}
         <button
+          data-i={t.i}
           class={["tile", { chosen: store.chosen.has(p), cursor: store.cursor === t.i, now: store.state?.index === t.i, fresh }]}
-          style="left:{t.x}px;top:{t.y}px;width:{g.side}px;height:{g.side}px;{fresh ? `animation-delay:${Math.min(k, 40) * 9}ms` : ''}"
+          style="left:{t.x}px;top:{t.y}px;width:{t.w}px;height:{t.h}px;{fresh ? `animation-delay:${Math.min(k, 40) * 9}ms` : ''}"
           role="option"
           aria-selected={store.chosen.has(p)}
           aria-label={nameOf(r)}
@@ -137,7 +196,7 @@
           ondblclick={() => open(t.i)}
           oncontextmenu={(e) => menu(t.i, e)}
         >
-          <Thumb row={r} path={p} />
+          <Thumb row={r} path={p} edge={whole ? Math.max(t.w, t.h) : t.h * 1.5} onshape={whole ? (ratio) => shapes.learn(p, r[6], ratio) : undefined} />
           <span class="nm">{nameOf(r)}</span>
           <i class="tick"><Icon name="check" size={13} /></i>
         </button>
@@ -151,6 +210,7 @@
     <span class="grow"></span>
     <button class={["tool", { on: store.settings.favorites_only }]} aria-label={tr("onlyStars")} aria-pressed={!!store.settings.favorites_only} onclick={() => store.set({ favorites_only: !store.settings.favorites_only })} {@attach tip(() => tr("onlyStars"))}><Icon name="star" size={17} /></button>
     <button class={["tool", { on: store.settings.gallery_group }]} aria-label={tr("groupByDay")} aria-pressed={!!store.settings.gallery_group} onclick={() => store.set({ gallery_group: !store.settings.gallery_group })} {@attach tip(() => tr("groupByDay"))}><Icon name="calendar" size={17} /></button>
+    <button class={["tool", { on: whole }]} aria-label={tr("galleryRows")} aria-pressed={whole} onclick={() => store.set({ gallery_rows: !whole })} {@attach tip(() => tr("galleryRowsTip"))}><Icon name="album" size={17} /></button>
     <label class="sizer"><Icon name="image" size={12} /><input type="range" min="96" max="280" step="4" aria-label={tr("tileSize")} value={store.settings.gallery_thumb} style:--p="{((Number(store.settings.gallery_thumb) - 96) / 184) * 100}%" oninput={(e) => store.set({ gallery_thumb: Number(e.currentTarget.value) })} /><Icon name="image" size={18} /></label>
   </div>
 </div>

@@ -114,7 +114,7 @@ fn answer(status: StatusCode, mime: &str, body: Vec<u8>, keep: bool) -> Response
         .unwrap_or_default()
 }
 
-/// The small pictures: `/thumb?p=<path>`, `/peep?at=<seconds>&exact=0|1` for the film that is shown.
+/// The small pictures: `/thumb?p=<path>` (`&big=1`: finer), `/peep?at=<seconds>&exact=0|1` for the film that is shown.
 fn pictures(s: &Arc<AppState>, label: &str, uri: &tauri::http::Uri, reply: Box<dyn FnOnce(Response<Vec<u8>>) + Send>) {
     let none = || answer(StatusCode::NOT_FOUND, "text/plain", vec![], false);
     let q: std::collections::HashMap<String, String> = url::form_urlencoded::parse(uri.query().unwrap_or("").as_bytes()).into_owned().collect();
@@ -123,7 +123,7 @@ fn pictures(s: &Arc<AppState>, label: &str, uri: &tauri::http::Uri, reply: Box<d
             Some(p) => {
                 let p = PathBuf::from(p);
                 let (st, path) = (s.clone(), p.clone());
-                s.thumbs.ask(s, p, Box::new(move |r| {
+                s.thumbs.ask(s, p, q.get("big").is_some_and(|b| b == "1"), Box::new(move |r| {
                     reply(match r {
                         Some((b, mime)) => {
                             let mut a = answer(StatusCode::OK, mime, b, true);
@@ -252,7 +252,7 @@ pub fn run() {
             commands::export_try,
             commands::export_end,
             commands::export,
-            commands::read_text, commands::pair_photos, commands::pair_stop,
+            commands::read_text, commands::shapes, commands::pair_photos, commands::pair_stop,
             app_shell::tray::tray_menu_state,
             app_shell::tray::tray_menu_action,
             app_shell::tray::tray_menu_size,

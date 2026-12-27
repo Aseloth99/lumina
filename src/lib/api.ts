@@ -48,6 +48,7 @@ export interface Settings {
   mark_colour: string;
   mark_size: number;
   gallery_group: boolean;
+  gallery_rows: boolean;
   [other: string]: unknown;
 }
 

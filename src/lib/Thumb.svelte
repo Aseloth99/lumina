@@ -4,17 +4,23 @@
   import Icon from "./Icon.svelte";
   import { clock } from "./format";
   import { have, small, type Small } from "./thumbs";
-  let { row, path, badges = true, delay = 0 }: { row: Row; path: string; badges?: boolean; delay?: number } = $props();
+  /** `edge`: how long the picture's longer side is on the page. */
+  let { row, path, badges = true, delay = 0, edge = 0, onshape }: { row: Row; path: string; badges?: boolean; delay?: number; edge?: number; onshape?: (ratio: number) => void } = $props();
   // svelte-ignore state_referenced_locally
   let pic = $state.raw<Small | null | undefined>(have(path, row[6]) ?? undefined);
   // what was there from the beginning needs no entrance
   // svelte-ignore state_referenced_locally
   const early = pic !== undefined;
-  $effect(() => small(path, row[6], (s) => (pic = s)));
+  function loaded(e: Event) {
+    const i = e.currentTarget as HTMLImageElement;
+    onshape?.(i.naturalWidth / i.naturalHeight);
+  }
+  const big = $derived(edge * devicePixelRatio > 480);
+  $effect(() => small(path, row[6], big, (s) => (pic = s ?? (big ? have(path, row[6]) : null))));
 </script>
 
 {#if pic}
-  <img src={pic.url} alt="" draggable="false" class={{ early }} style:animation-delay="{delay}ms" />
+  <img src={pic.url} alt="" draggable="false" onload={loaded} class={{ early }} style:animation-delay="{delay}ms" />
 {:else if pic === null}
   <span class="none"><Icon name={row[1] === "film" ? "video" : "image"} size={22} /></span>
 {/if}

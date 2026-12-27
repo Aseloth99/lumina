@@ -765,6 +765,13 @@ pub fn read_text(s: S, w: Webview) -> Done<Option<Value>> {
     }
 }
 
+/// Width by height of these files' pictures, for the gallery's own view; null where it is not known yet.
+#[tauri::command]
+pub async fn shapes(s: S<'_>, paths: Vec<PathBuf>) -> Done<Vec<Option<f32>>> {
+    let s = s.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || s.thumbs.shapes(&paths)).await.map_err(|e| e.to_string())
+}
+
 // ----------------------------------------------------------------------------------------- halves of Live Photos
 
 static PAIR_STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

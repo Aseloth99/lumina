@@ -159,7 +159,7 @@ export function galleryRows(): MenuRow[] {
   const one = n === 1;
   const rows = store.chosenRows;
   const films = rows.length > 0 && rows.every((r) => r[1] === "film");
-  if (!n) return tidy([sortItem(), onlyStars(), SEP, groupItem()]);
+  if (!n) return tidy([sortItem(), onlyStars(), SEP, groupItem(), rowsItem()]);
   return tidy([
     one && { kind: "item", icon: "eye", label: tr("show"), strong: true, act: () => store.toggleGallery(false) },
     item(rows.every((r) => r[5]) ? "starOff" : "starOn", "star", "star"),
@@ -175,12 +175,14 @@ export function galleryRows(): MenuRow[] {
     sortItem(),
     onlyStars(),
     groupItem(),
+    rowsItem(),
     SEP,
     item("trash", "trash", "trash", { danger: true }),
     item("eraseMenu", "x", "erase", { danger: true }),
     !!store.state?.undo && item("undoMenu", "undo", "undo"),
   ]);
 }
+const rowsItem = (): MenuItem => ({ kind: "item", icon: "album", label: tr("galleryRows"), check: !!store.settings.gallery_rows, act: () => void store.set({ gallery_rows: !store.settings.gallery_rows }) });
 const groupItem = (): MenuItem => ({ kind: "item", icon: "calendar", label: tr("groupByDay"), check: !!store.settings.gallery_group, act: () => void store.set({ gallery_group: !store.settings.gallery_group }) });
 
 /** The file's name in the middle of the top row. */

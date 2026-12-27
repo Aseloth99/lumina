@@ -47,7 +47,8 @@ const settings = (q: URLSearchParams): Settings => ({
   mark_tool: "arrow",
   mark_colour: "#ff3b30",
   mark_size: 2,
-  gallery_group: true,
+  gallery_group: q.get("group") !== "0",
+  gallery_rows: q.get("rows") !== "0",
 });
 
 // ------------------------------------------------------------------------------------------------- the pictures
@@ -125,7 +126,9 @@ export function createMock(search: string): Backend {
   const listeners = new Map<EventName, Set<(p: never) => void>>();
   const emit = (name: EventName, p: unknown) => listeners.get(name)?.forEach((f) => f(p as never));
   const names = q.get("empty") !== null ? [] : many(Number(q.get("many")) || NAMES.length);
-  const rows: Row[] = names.map(([name, kind, w, h, day, live, star], i) => [i < NAMES.length ? name : `${i} ${name}`, kind, Math.round(w * h * (kind === "film" ? 9 : kind === "raw" ? 2 : 0.42)), base + Math.round((day + Math.floor(i / NAMES.length) * 31) * DAY) + i * 1000, !!live, !!star, base + i * 1000]);
+  /** `&dense=9`: so many files a day. */
+  const dense = Number(q.get("dense")) || 0;
+  const rows: Row[] = names.map(([name, kind, w, h, day, live, star], i) => [i < NAMES.length ? name : `${i} ${name}`, kind, Math.round(w * h * (kind === "film" ? 9 : kind === "raw" ? 2 : 0.42)), base + Math.round((dense ? Math.floor(i / dense) * 2 : day + Math.floor(i / NAMES.length) * 31) * DAY) + i * 1000, !!live, !!star, base + i * 1000]);
   let index = Math.min(Number(q.get("at")) || 0, Math.max(0, rows.length - 1));
   let id = 1;
   let desk: Desk | null = null;
@@ -208,7 +211,7 @@ export function createMock(search: string): Backend {
   const wanted = q.get("update") ?? (q.get("offer") !== null ? "offer" : "none");
   const update = updateState((UPDATE_SCENES as readonly string[]).includes(wanted) ? (wanted as UpdateScene) : "none", q.get("busy") !== null);
 
-  function layout(l: { space: Space; panes: { x: number; y: number; w: number; h: number; radius: number }[]; tone: { blur: number; saturation: number; keep: number; add: number[] } | null }) {
+  function layout(l: { space: Space; panes: { x: number; y: number; w: number; h: number; radius: number }[]; tone: { blur: number; saturation: number; keep: number; add: number[] } | null; away: boolean }) {
     const moved = JSON.stringify(space) !== JSON.stringify(l.space);
     space = l.space;
     const p = space;
@@ -227,6 +230,7 @@ export function createMock(search: string): Backend {
         return d;
       }),
     );
+    stage.style.visibility = l.away ? "hidden" : "";
     if (moved) place(true);
   }
 
@@ -261,6 +265,7 @@ export function createMock(search: string): Backend {
   const anyone = (p: unknown) => p as Record<string, never> & Record<string, unknown>;
 
   const answers: Record<string, (a: Record<string, unknown>) => unknown> = {
+    shapes: ({ paths }) => (paths as unknown as string[]).map((p) => names[rows.findIndex((r) => p.endsWith(`\\${r[0]}`))]).map((n) => (n && n[1] !== "film" ? n[2] / n[3] : null)),
     boot: (): Boot => ({ n: 1, version: "2.0.0", settings: { ...s }, state: state(), list: list(), update, turkish: true, calm: q.get("calm") !== null, dark: matchMedia("(prefers-color-scheme: dark)").matches, factor: devicePixelRatio, dev: false }),
     list,
     set_setting: (a) => {
@@ -380,7 +385,7 @@ export function createMock(search: string): Backend {
       return () => set.delete(cb);
     },
     picture: (path) => {
-      const p = decodeURIComponent(path.split("p=")[1] ?? "");
+      const p = new URLSearchParams(path.split("?")[1]).get("p") ?? "";
       const i = rows.findIndex((r) => p.endsWith(r[0]));
       const [, , w, h] = names[Math.max(0, i)] ?? NAMES[0];
       return path.startsWith("/thumb") ? scenery(Math.max(0, i), Math.round((w / Math.max(w, h)) * 320), Math.round((h / Math.max(w, h)) * 320)) : scenery(index, 320, 180);

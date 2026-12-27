@@ -213,7 +213,7 @@ pub fn create(state: &Arc<AppState>, paths: Vec<PathBuf>) -> tauri::Result<Arc<V
     std::thread::Builder::new().name(format!("voice-{n}")).spawn(move || me.voice()).map_err(tauri::Error::Io)?;
     // the picture first; the page takes a moment
     v.open(paths, false);
-    system::keep_wiped(hwnd);
+    app_shell::clear::keep(hwnd);
     _ = window.show();
     _ = window.set_focus();
     let me = Arc::downgrade(&v);
@@ -674,7 +674,7 @@ impl Viewer {
                 std::thread::sleep(Duration::from_millis(wait));
                 // (a closed window's number may belong to another one by now)
                 let Some(v) = me.upgrade().filter(|v| v.state.all_viewers().iter().any(|o| o.n == v.n)) else { return };
-                system::wipe(v.hwnd);
+                app_shell::clear::wipe(v.hwnd);
             }
         });
     }

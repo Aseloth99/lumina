@@ -76,6 +76,22 @@ pub fn size(path: &Path, bytes: &[u8]) -> Result<(u32, u32, Option<u8>)> {
     Ok((w, h, m.orientation.map(|o| o as u8)))
 }
 
+/// The same from a file's first bytes, and never by decoding it: for thousands of files at once. None: the picture itself has
+/// to be opened for it, or `head` is too short.
+pub fn head_size(path: &Path, head: &[u8]) -> Option<(u32, u32)> {
+    let quick = match kinds::of(path) {
+        Some(Kind::Raw) | None => false,
+        Some(Kind::Vector) => true,
+        // `imagia::info` opens all others
+        Some(_) => match Format::detect(head) {
+            Some(Format::Heif | Format::Avif) => return crate::boxes::size(head),
+            Some(Format::Jpeg | Format::Png | Format::Webp | Format::Gif | Format::Bmp | Format::Tiff | Format::Qoi) => true,
+            _ => false,
+        },
+    };
+    quick.then(|| size(path, head).ok()).flatten().map(|(w, h, _)| (w, h))
+}
+
 fn exif_turn(m: &imagia::Metadata) -> Turn {
     Turn::from_exif(m.orientation.map_or(1, |o| o as u16))
 }
@@ -347,9 +363,16 @@ fn second(bytes: &[u8], format: Format) -> Option<imagia::Image> {
     }
 }
 
-/// A small upright picture for the gallery. `edge`: the longest side.
+/// A panorama stands as high as its neighbours in the gallery: it may be up to one and a half times as long, or it would be blurred.
+fn long_enough(edge: u32, (w, h): (u32, u32)) -> u32 {
+    let flat = w as f64 / h.max(1) as f64;
+    ((edge as f64 * 0.45 * flat) as u32).clamp(edge, edge + edge / 2)
+}
+
+/// A small upright picture for the gallery. `edge`: the longest side (`long_enough`: of all but panoramas).
 pub fn thumb(path: &Path, edge: u32, screen: &Screen) -> Result<Pixels> {
     let bytes = read(path)?;
+    let edge = head_size(path, &bytes).map_or(edge, |s| long_enough(edge, s));
     let shot = match quick(path, &bytes, (edge.max(100), edge.max(100)), screen) {
         Some(s) => s,
         None => full(path, &bytes, screen)?,
@@ -396,6 +419,23 @@ mod tests {
     }
 
     #[test]
+    fn the_first_bytes_tell_the_size() {
+        let p = Pixels::new(700, 500, picture(700, 500).chunks(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect(), true).unwrap();
+        for (name, format) in [("a.jpg", crate::save::Format::Jpeg), ("a.png", crate::save::Format::Png), ("a.webp", crate::save::Format::Webp), ("a.avif", crate::save::Format::Avif)] {
+            let b = crate::save::small(&p, format).unwrap();
+            assert_eq!(head_size(Path::new(name), &b[..b.len().min(900)]), Some((700, 500)), "{name}");
+            assert_eq!(size(Path::new(name), &b).map(|s| (s.0, s.1)).unwrap(), (700, 500), "{name}");
+            // the content counts here as well
+            assert_eq!(head_size(Path::new("other.bmp"), &b), Some((700, 500)), "{name}");
+        }
+        assert_eq!(head_size(Path::new("a.jpg"), &turned_jpeg(1600, 1200, 6)[..9000]), Some((1200, 1600)));
+        let jxl = crate::save::small(&p, crate::save::Format::Jxl).unwrap();
+        for (name, b) in [("a.jxl", &jxl[..]), ("a.cr2", &jpeg_file(80, 60)), ("a.txt", &jpeg_file(80, 60)), ("a.jpg", b"no picture"), ("a.jpg", b"")] {
+            assert_eq!(head_size(Path::new(name), b), None, "{name}");
+        }
+    }
+
+    #[test]
     fn a_cut_photo_shows_what_is_left_and_says_so() {
         let b = jpeg_file(1600, 1200);
         let f = full(Path::new("a.jpg"), &b[..b.len() / 2], &Screen::default()).unwrap();
@@ -431,6 +471,12 @@ mod tests {
         std::fs::write(&d, turned_jpeg(1600, 1200, 8)).unwrap();
         let t = thumb(&d, 288, &Screen::default()).unwrap();
         assert_eq!((t.w, t.h), (216, 288));
+        // a panorama is longer, a usual picture and a tower are not
+        for (size, small) in [((3000, 800), (1536, 410)), ((2400, 1000), (1106, 461)), ((1920, 1080), (1024, 576)), ((800, 3000), (273, 1024))] {
+            std::fs::write(&d, jpeg_file(size.0, size.1)).unwrap();
+            let t = thumb(&d, 1024, &Screen::default()).unwrap();
+            assert!(t.w.abs_diff(small.0) < 3 && t.h.abs_diff(small.1) < 3, "{size:?}: {}x{}", t.w, t.h);
+        }
         std::fs::remove_file(d).unwrap();
         assert!(matches!(thumb(&PathBuf::from("does not exist.jpg"), 288, &Screen::default()), Err(Error::Closed(_))));
     }

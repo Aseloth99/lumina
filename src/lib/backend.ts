@@ -54,6 +54,7 @@ export const COMMANDS = [
   "export_end",
   "export",
   "read_text",
+  "shapes",
   "pair_photos",
   "pair_stop",
   "tray_menu_state",

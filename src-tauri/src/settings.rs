@@ -25,7 +25,7 @@ pub fn defaults() -> Map<String, Value> {
         // new in 2.0
         "wheel": "zoom", "open_in": "new", "keep_zoom": false, "wrap": false, "slide_seconds": 3.5, "slide_shuffle": false, "slide_drift": true,
         "transparency": "stage", "crop_ratio": "free", "mark_tool": "pen", "mark_colour": "#ff3b30", "mark_size": 2,
-        "gallery_group": true, "stage_space": "", "win_rect": ""
+        "gallery_group": true, "gallery_rows": true, "stage_space": "", "win_rect": ""
     }) else { unreachable!() };
     m
 }
@@ -33,7 +33,7 @@ pub fn defaults() -> Map<String, Value> {
 /// Back to these with "Varsayılanlara Dön"; what the user did (folders, the window's place) stays.
 pub const LIKED: &[&str] = &[
     "theme", "accent", "design", "autoplay_once", "loop_video", "resume_video", "volume", "wheel", "open_in", "keep_zoom", "wrap",
-    "slide_seconds", "slide_shuffle", "slide_drift", "transparency", "auto_update_check", "auto_update_install", "gallery_thumb", "strip_open", "gallery_group",
+    "slide_seconds", "slide_shuffle", "slide_drift", "transparency", "auto_update_check", "auto_update_install", "gallery_thumb", "strip_open", "gallery_group", "gallery_rows",
 ];
 
 /// Checks a value for a setting. None: Lumina does not know the setting, or the value makes no sense.
@@ -283,10 +283,14 @@ mod tests {
         s.move_in();
         assert_eq!((s.text("accent"), s.text("design")), ("blue".into(), "neumorphic".into()));
         assert_eq!((s.text("sort_by"), s.text("sort_fallback")), ("explorer".into(), "name_desc".into()));
+        // nobody chose it: the gallery opens with whole pictures; what was chosen stays
+        assert_eq!(s.get("gallery_rows"), json!(true));
+        s.set("gallery_rows", &json!(false));
         // the next start leaves everything as it is
         s.set("sort_by", &json!("date_desc"));
         s.move_in();
         assert_eq!(s.text("sort_by"), "date_desc");
+        assert_eq!(s.get("gallery_rows"), json!(false));
         let s = at("fresh");
         s.move_in();
         assert_eq!((s.text("accent"), s.text("design")), ("cyan".into(), "glass".into()));

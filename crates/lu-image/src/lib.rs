@@ -1,5 +1,6 @@
 //! Pictures for Lumina: every format on the screen as fast as it can be, without the canvas knowing what a file is.
 pub mod adjust;
+mod boxes;
 pub mod color;
 pub mod decode;
 pub mod details;

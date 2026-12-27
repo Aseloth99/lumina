@@ -43,6 +43,7 @@
     folderPlus: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2.500h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 10.500v5M9.5 13h5"/>',
     starFull: '<path d="M12 3.200l2.7 5.6 6.1.8-4.5 4.2 1.1 6.100L12 17l-5.4 2.9 1.1-6.100L3.2 9.600l6.1-.8z" fill="currentColor"/>',
     wand: '<path d="M4 20L15 9M13 7l4 4"/><path d="M18.5 2.500v3M17 4h3M8 3.500v2.500M6.8 4.700h2.400M20 14v2.500M18.7 15.200h2.6"/>',
+    album: '<rect x="3.5" y="4.5" width="10.5" height="6.5" rx="1.6"/><rect x="17" y="4.5" width="3.5" height="6.5" rx="1.4"/><rect x="3.5" y="14" width="4.5" height="6" rx="1.5"/><rect x="11" y="14" width="9.5" height="6" rx="1.6"/>',
     grid: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/>',
     user: '<circle cx="12" cy="8" r="4"/><path d="M4.5 20.500a7.5 7.5 0 0 1 15 0"/>',
     flash: '<path d="M13 2.500L5 14h6l-1 7.500L19 9.500h-6.500z"/>',
