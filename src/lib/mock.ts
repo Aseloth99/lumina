@@ -161,12 +161,13 @@ export function createMock(search: string): Backend {
     return { l: p.left + p.in_left, t: p.top + p.in_top, w: innerWidth - p.left - p.right - p.in_left - p.in_right, h: innerHeight - p.top - p.bottom - p.in_top - p.in_bottom };
   };
   const fit = () => Math.min(box().w / dims()[0], box().h / dims()[1]);
+  const fill = () => Math.max((innerWidth - space!.left - space!.right) / dims()[0], (innerHeight - space!.top - space!.bottom) / dims()[1]);
   function place(glide = true) {
     if (!space || !rows.length) return;
     const b = box();
     const [w, h] = dims();
     if (cam.mode !== "free") {
-      cam.scale = cam.mode === "fill" ? Math.max((innerWidth - space.left - space.right) / w, (innerHeight - space.top - space.bottom) / h) : fit();
+      cam.scale = cam.mode === "fill" ? fill() : fit();
       cam.x = b.l + (b.w - w * cam.scale) / 2;
       cam.y = b.t + (b.h - h * cam.scale) / 2;
     }
@@ -178,7 +179,7 @@ export function createMock(search: string): Backend {
     img.style.transform = turned % 4 ? `translate(${px + (w * cam.scale) / 2}px,${py + (h * cam.scale) / 2}px) rotate(${turned * 90}deg) scale(${cam.scale}) translate(-50%,-50%)` : `translate(${px}px,${py}px) scale(${cam.scale})`;
     emit("view", view());
   }
-  const view = (): View => ({ id, scale: cam.scale, fit: fit(), mode: cam.mode, moving: false, canPan: cam.scale > fit() * 1.001, turned, x: cam.x, y: cam.y, w: dims()[0] * cam.scale, h: dims()[1] * cam.scale });
+  const view = (): View => ({ id, scale: cam.scale, fit: fit(), mode: cam.mode, place: cam.mode === "free" && cam.scale === fill() ? "fill" : cam.mode, moving: false, canPan: cam.scale > fit() * 1.001, turned, x: cam.x, y: cam.y, w: dims()[0] * cam.scale, h: dims()[1] * cam.scale });
 
   function show() {
     const one = sizes();
@@ -283,7 +284,9 @@ export function createMock(search: string): Backend {
         cam.scale = next;
         cam.mode = next <= fit() * 1.001 ? "fit" : "free";
       };
-      if (a.what === "zoom") to(cam.scale * v);
+      // the canvas stops at these when it passes by (lu-core view.rs)
+      const stop = [fit(), 1, fill()].filter((s) => (cam.scale < s * 0.999 && cam.scale * v > s) || (cam.scale > s * 1.001 && cam.scale * v < s)).sort((p, q) => Math.abs(p - cam.scale) - Math.abs(q - cam.scale))[0];
+      if (a.what === "zoom") to(stop ?? cam.scale * v);
       else if (a.what === "scale") to(v);
       else if (a.what === "actual") to(1);
       else if (a.what === "fit" || a.what === "fill") cam.mode = a.what;

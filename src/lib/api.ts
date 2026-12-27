@@ -59,6 +59,8 @@ export interface View {
   scale: number;
   fit: number;
   mode: Mode;
+  /** Where a zoom is on its way to: fitted, filled, or a size of the user's own. */
+  place: Mode;
   moving: boolean;
   canPan: boolean;
   turned: number;

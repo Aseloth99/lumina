@@ -710,7 +710,7 @@ impl Viewer {
 
     fn view_json(&self, s: &Shown) -> Value {
         let k = self.factor();
-        json!({ "id": s.id, "scale": s.scale, "fit": s.fit, "mode": s.mode, "moving": s.moving, "canPan": s.can_pan, "turned": s.turned, "x": s.at.x / k, "y": s.at.y / k, "w": s.at.w / k, "h": s.at.h / k })
+        json!({ "id": s.id, "scale": s.scale, "fit": s.fit, "mode": s.mode, "place": s.place, "moving": s.moving, "canPan": s.can_pan, "turned": s.turned, "x": s.at.x / k, "y": s.at.y / k, "w": s.at.w / k, "h": s.at.h / k })
     }
 
     pub fn describe(&self) -> Value {

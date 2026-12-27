@@ -10,7 +10,7 @@ import type { Mark } from "./marks";
 import { WHOLE, isWhole, turned, type Frame, type Ratio } from "./crop";
 import { nameOf, pathOf } from "./gallery";
 import type { MenuRow } from "./menus";
-import { seconds, zoomText, size, clock } from "./format";
+import { seconds, placeText, size, clock } from "./format";
 
 export type Sheet = "general" | "view" | "video" | "live" | "update" | "about";
 export const SHEETS: readonly Sheet[] = ["general", "view", "video", "live", "update", "about"];
@@ -75,7 +75,7 @@ class Store {
   menu = $state.raw<MenuAt | null>(null);
   toast = $state.raw<Toast | null>(null);
   /** The big word in the middle for a moment. */
-  osd = $state.raw<{ seq: number; text: string; icon: string } | null>(null);
+  osd = $state.raw<{ text: string; icon: string } | null>(null);
   dropping = $state(0);
   words = $state.raw<Words | null>(null);
   reading = $state(false);
@@ -229,10 +229,11 @@ class Store {
     clearTimeout(this.#toastTimer);
     this.toast = null;
   }
+  /** A word over the picture for a moment. While one is there, only what it says changes: it stays where it is. */
   flash(text: string, icon = ""): void {
-    this.osd = { seq: seq++, text, icon };
+    if (this.osd?.text !== text || this.osd.icon !== icon) this.osd = { text, icon };
     clearTimeout(this.#osdTimer);
-    this.#osdTimer = setTimeout(() => (this.osd = null), 900);
+    this.#osdTimer = setTimeout(() => (this.osd = null), 760);
   }
 
   /** Runs a command; what went wrong becomes a message. `undefined`: it failed. */
@@ -296,24 +297,32 @@ class Store {
   zoom(factor: number, x?: number, y?: number, quiet = false): void {
     if (!this.view || this.desk?.what === "marks") return;
     void call("view", { what: "zoom", value: factor, x, y });
-    if (!quiet) this.#zoomShown = true;
+    if (quiet) return;
+    this.#showZoom();
+    // it cannot get smaller: nothing moves, so nothing would answer
+    if (factor < 1 && this.view.place === "fit" && this.view.fit <= 1 && !this.view.moving) this.flash(t(this.lang, "fit"));
   }
-  #zoomShown = false;
-  /** The percentage appears while the user zooms, not when the window changes. */
+  #zoomUntil = 0;
+  #showZoom(): void {
+    this.#zoomUntil = performance.now() + 500;
+  }
+  /** The size appears while the user zooms, not when the window or the picture changes. */
   zoomed(): void {
-    if (this.#zoomShown && this.view) this.flash(zoomText(this.view.scale, this.lang));
-    if (!this.view?.moving) this.#zoomShown = false;
+    if (!this.view || performance.now() > this.#zoomUntil) return;
+    this.flash(placeText(this.view, this.lang));
+    if (this.view.moving) this.#showZoom();
+    else this.#zoomUntil = 0;
   }
   look(what: "fit" | "fill" | "actual"): void {
     if (!this.view) return;
     void call("view", { what });
-    if (what === "actual") this.#zoomShown = true;
+    if (what === "actual") this.#showZoom();
     else this.flash(t(this.lang, what === "fit" ? "fit" : "fill"));
   }
   scale(to: number): void {
     if (!this.view) return;
     void call("view", { what: "scale", value: to });
-    this.#zoomShown = true;
+    this.#showZoom();
   }
   turn(by: 1 | -1): void {
     if (this.crop || this.desk?.what === "light") return this.turnEdit(by);

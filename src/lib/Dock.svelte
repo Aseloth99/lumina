@@ -59,7 +59,7 @@
     ui.menu(
       [
         { kind: "item", icon: "fit", label: tr("fit"), keys: "0", check: v?.mode === "fit", act: () => store.look("fit") },
-        { kind: "item", icon: "fillView", label: tr("fill"), keys: "2", check: v?.mode === "fill", act: () => store.look("fill") },
+        { kind: "item", icon: "fillView", label: tr("fill"), keys: "2", check: v?.place === "fill", act: () => store.look("fill") },
         { kind: "item", icon: "actual", label: tr("actual"), keys: "1", check: !!v && Math.abs(v.scale - 1) < 0.005, act: () => store.look("actual") },
         { kind: "sep" },
         ...[0.5, 2, 4, 8].map((s) => ({ kind: "item" as const, icon: "search", label: zoomText(s, store.lang), act: () => store.scale(s) })),

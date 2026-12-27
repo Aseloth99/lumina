@@ -110,6 +110,8 @@ pub struct Shown {
     pub scale: f64,
     pub fit: f64,
     pub mode: Mode,
+    /// Where it is on its way to: a zoom can end where the picture fills the window, too.
+    pub place: Mode,
     /// Where the picture lies in the window.
     pub at: Rect,
     pub moving: bool,
@@ -866,6 +868,7 @@ impl<'a> Scene<'a> {
             scale: v.scale,
             fit: self.cam.fit_scale(),
             mode: self.cam.mode(),
+            place: self.cam.place(),
             at: Rect { x: x + self.frame.x, y: y + self.frame.y, w, h },
             moving: self.cam.moving() || self.spin.is_some(),
             can_pan: self.cam.can_pan(),

@@ -135,7 +135,7 @@ export function pictureRows(): MenuRow[] {
       kind: "item", icon: "eye", label: tr("viewMenu"),
       rows: tidy([
         item(store.full ? "fullOff" : "full", "full", "full"), item("slideshow", "slides", "slideshow", { disabled: s.count < 2 }), SEP,
-        item("fit", "fit", "fit", { check: store.view?.mode === "fit" }), item("fill", "fillView", "fill", { check: store.view?.mode === "fill" }), item("actual", "actual", "actual"),
+        item("fit", "fit", "fit", { check: store.view?.mode === "fit" }), item("fill", "fillView", "fill", { check: store.view?.place === "fill" }), item("actual", "actual", "actual"),
       ]),
     },
     SEP,

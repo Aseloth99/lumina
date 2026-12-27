@@ -2,7 +2,7 @@
  * Numbers, sizes and times for the UI (pure; tested with node --test). Turkish writes "1,2 GB" and "%45", English
  * "1.2 GB" and "45%".
  */
-import type { Lang } from "./i18n";
+import { t, type Lang } from "./i18n";
 
 const local = (s: string, lang: Lang): string => (lang === "tr" ? s.replace(".", ",") : s);
 
@@ -78,6 +78,8 @@ export const seconds = (n: number, lang: Lang): string => `${number(n, lang, 1)}
 
 /** "%125" / "125%" */
 export const zoomText = (scale: number, lang: Lang): string => pctText(Math.max(1, Math.round(scale * 100)), lang);
+/** What stands over the picture while zooming: fitted and filled have a name, every other size is a percentage. */
+export const placeText = (v: { scale: number; place: "fit" | "fill" | "free" }, lang: Lang): string => (v.place === "free" ? zoomText(v.scale, lang) : t(lang, v.place));
 
 const locale = (lang: Lang) => (lang === "tr" ? "tr-TR" : "en-GB");
 

@@ -169,6 +169,8 @@
     if (film) store.playPause();
     else if (store.now?.live) clickTimer = setTimeout(() => store.playPause(), 280);
   }
+  /** The word over the picture: it comes and goes once, however often it changes meanwhile. */
+  const pop = (_: Element) => ({ duration: 170, css: (t: number) => `opacity:${t}` + (store.calm ? "" : `;transform:translate(-50%,-50%) scale(${0.86 + 0.14 * t * (2 - t)})`) });
   let notches = 0;
   function wheel(e: WheelEvent) {
     e.preventDefault();
@@ -345,7 +347,7 @@
     <NoticeBar top={m + 58} {middle} />
 
     {#if store.osd && !store.gallery}
-      {#key store.osd.seq}<div class="osd" style:left="{middle}px" aria-live="polite">{#if store.osd.icon}<Icon name={store.osd.icon} size={19} />{/if}<span class="num">{store.osd.text}</span></div>{/key}
+      <div class="osd" style:left="{middle}px" aria-live="polite" transition:pop>{#if store.osd.icon}<Icon name={store.osd.icon} size={19} />{/if}<span class="num">{store.osd.text}</span></div>
     {/if}
     {#if store.slide.on && slideId && store.now?.kind !== "film"}
       {#key slideId}<svg class="ring" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><circle class="go" cx="12" cy="12" r="9" pathLength="1" style:animation-duration="{slideMs}ms" /></svg>{/key}
@@ -473,7 +475,8 @@
     display: flex;
     align-items: center;
     gap: 9px;
-    min-width: 72px;
+    /* wide enough for every size, so that it does not grow and shrink with the digits */
+    min-width: 98px;
     height: 44px;
     padding: 0 18px;
     justify-content: center;
@@ -484,21 +487,6 @@
     font-weight: 650;
     white-space: nowrap;
     pointer-events: none;
-    animation: osd 0.9s cubic-bezier(0.2, 0.9, 0.3, 1) forwards;
-  }
-  @keyframes osd {
-    0% {
-      opacity: 0;
-      transform: translate(-50%, -50%) scale(0.86);
-    }
-    14%,
-    76% {
-      opacity: 1;
-      transform: translate(-50%, -50%);
-    }
-    100% {
-      opacity: 0;
-    }
   }
   .wait {
     position: fixed;
@@ -698,7 +686,7 @@
   :global(.calm *::after) {
     transition-duration: 0s !important;
   }
-  :global(.calm *:not(.spin, .halo, .wait i, .life, .osd, .go)) {
+  :global(.calm *:not(.spin, .halo, .wait i, .life, .go)) {
     animation-duration: 0s !important;
     animation-delay: 0s !important;
     animation-iteration-count: 1 !important;

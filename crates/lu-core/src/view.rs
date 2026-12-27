@@ -38,6 +38,8 @@ const MOST: f64 = 64.0;
 /// The time after which about two thirds of a zoom step are done.
 const GLIDE: f64 = 0.055;
 const FRICTION: f64 = 0.26;
+/// Two places to stop at that lie closer together than this are one.
+const APART: f64 = 1.04;
 /// Slower than this (px/s) a throw is over.
 const STILL: f64 = 12.0;
 
@@ -86,6 +88,11 @@ impl Camera {
 
     pub fn mode(&self) -> Mode {
         self.mode
+    }
+
+    /// Where the picture lies or is on its way to: fitted, filled, or a size of the user's own.
+    pub fn place(&self) -> Mode {
+        if self.mode == Mode::Free && self.goal.scale == self.fill_scale() { Mode::Fill } else { self.mode }
     }
 
     pub fn moving(&self) -> bool {
@@ -195,15 +202,24 @@ impl Camera {
         (self.fit_scale().min(1.0), MOST.max(self.fit_scale() * 8.0))
     }
 
+    /// The places a zoom stops at when passing by: fitted, real pixels, filled.
+    fn stops(&self) -> impl Iterator<Item = f64> {
+        let (fit, fill) = (self.fit_scale(), self.fill_scale());
+        let apart = |a: f64, b: f64| a.max(b) / a.min(b) > APART;
+        [Some(1.0), Some(fit).filter(|s| apart(*s, 1.0)), Some(fill).filter(|s| apart(*s, 1.0) && apart(*s, fit))].into_iter().flatten()
+    }
+
     /// `factor` around a point of the window; None: around the middle.
     pub fn zoom(&mut self, factor: f64, at: Option<(f64, f64)>) {
         let old = self.goal.scale;
-        let mut to = old * factor;
-        // real pixels are a place to stop at when passing by
-        if (old < 0.999 && to > 1.0) || (old > 1.001 && to < 1.0) {
-            to = 1.0;
+        let to = old * factor;
+        let passed = self.stops().filter(|s| (old < s * 0.999 && to > *s) || (old > s * 1.001 && to < *s));
+        // the first one on the way
+        match passed.min_by(|a, b| (a / old).ln().abs().total_cmp(&(b / old).ln().abs())) {
+            Some(s) if s == self.fit_scale() => self.set_mode(Mode::Fit),
+            Some(s) => self.zoom_to(s, at),
+            None => self.zoom_to(to, at),
         }
-        self.zoom_to(to, at);
     }
 
     pub fn zoom_to(&mut self, scale: f64, at: Option<(f64, f64)>) {
@@ -218,7 +234,12 @@ impl Camera {
         // the point under the pointer stays under the pointer, measured on what is really shown now
         let (px, py) = ((ax - self.now.x) / self.now.scale, (ay - self.now.y) / self.now.scale);
         self.mode = Mode::Free;
-        let v = self.clamp(View { scale, x: ax - px * scale, y: ay - py * scale });
+        let mut v = self.clamp(View { scale, x: ax - px * scale, y: ay - py * scale });
+        if scale == self.fill_scale() {
+            // the side that just fits lies from edge to edge of the window, not shifted under a bar
+            let middle = |at: f64, size: f64, len: f64| if size <= len + 0.5 { (len - size) / 2.0 } else { at };
+            v = View { x: middle(v.x, self.size.0 * scale, self.window.0), y: middle(v.y, self.size.1 * scale, self.window.1), ..v };
+        }
         self.go(v, false);
     }
 
@@ -423,6 +444,67 @@ mod tests {
             c.zoom(1.5, None);
         }
         assert_eq!(c.goal().scale, 64.0);
+    }
+
+    #[test]
+    fn zooming_stops_where_the_window_is_filled() {
+        let mut c = cam(4000.0, 2000.0);
+        assert_eq!(c.place(), Mode::Fit);
+        // near a corner, where the pointer would pull the picture away from an edge
+        let at = Some((30.0, 60.0));
+        c.zoom(1.18, at);
+        assert_eq!(c.place(), Mode::Free);
+        c.zoom(1.5, at);
+        assert_eq!((c.place(), c.goal().scale), (Mode::Fill, 0.4));
+        settle(&mut c);
+        let (x, y, w, h) = c.view().rect(4000.0, 2000.0);
+        assert!(y.abs() < 1e-6 && (h - 800.0).abs() < 1e-6 && x <= 0.0 && x + w >= 1000.0, "{x} {y} {w} {h}");
+        // the next step goes on, and the way back stops there too
+        c.zoom(1.18, at);
+        assert_eq!(c.place(), Mode::Free);
+        c.zoom(0.5, at);
+        assert_eq!((c.place(), c.goal().scale), (Mode::Fill, 0.4));
+        c.zoom(0.1, at);
+        assert_eq!((c.place(), c.goal().scale), (Mode::Fit, 0.25));
+    }
+
+    #[test]
+    fn steps_of_a_touch_pad_pass_every_stop() {
+        let mut c = cam(4000.0, 2000.0);
+        let mut seen = vec![c.place()];
+        for _ in 0..400 {
+            c.zoom(1.004, None);
+            if *seen.last().unwrap() != c.place() {
+                seen.push(c.place());
+            }
+        }
+        assert_eq!(seen, [Mode::Fit, Mode::Free, Mode::Fill, Mode::Free]);
+        assert!(c.goal().scale > 1.0);
+    }
+
+    #[test]
+    fn a_small_picture_stops_where_it_fits_too() {
+        let mut c = cam(100.0, 100.0);
+        c.zoom_to(1.0, None);
+        assert_eq!(c.place(), Mode::Free);
+        c.zoom(50.0, None);
+        assert_eq!((c.place(), c.goal().scale), (Mode::Fit, 6.5));
+        c.zoom(50.0, None);
+        assert_eq!((c.place(), c.goal().scale), (Mode::Fill, 10.0));
+        c.zoom(0.2, None);
+        assert_eq!((c.place(), c.goal().scale), (Mode::Fit, 6.5));
+    }
+
+    #[test]
+    fn stops_that_lie_close_together_are_one() {
+        // as wide as the space between the bars, almost: fitted and filled are nearly the same
+        let mut c = Camera::default();
+        c.set_space(1000.0, 800.0, Insets { top: 8.0, bottom: 8.0, ..Default::default() }, false);
+        c.show(4000.0, 3200.0, Mode::Fit);
+        assert!((c.fill_scale() / c.fit_scale()) < APART);
+        c.zoom(1.18, None);
+        assert_eq!(c.place(), Mode::Free);
+        assert!((c.goal().scale / c.fit_scale() - 1.18).abs() < 1e-9);
     }
 
     #[test]
