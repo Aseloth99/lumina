@@ -44,7 +44,7 @@
   <div class="side end">
     <div class="bar cap" {@attach pane(17)}>
       {#if offer}
-        <button class="upd" onclick={() => (store.sheet = "update")} {@attach tip(() => trf("updateTip", { v: offer }))}><Icon name="update" size={15} />{tr("updateChip")}</button>
+        <button class="upd" onclick={() => (store.sheet = "update")} {@attach tip(() => tr("updateTip"))}><Icon name="update" size={15} />{tr("updateChip")}</button>
       {/if}
       <button class="tool" aria-label={tr("more")} aria-haspopup="menu" onclick={(e) => more(e.currentTarget)} {@attach tip(() => tr("more"))}><Icon name="more" size={18} /></button>
       <button class="tool" aria-label={tr("settings")} onclick={() => (store.sheet = "general")} {@attach tip(() => `${tr("settings")} (Ctrl+,)`)}><Icon name="gear" size={18} /></button>

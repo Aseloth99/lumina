@@ -33,8 +33,10 @@
   import { tr, tx } from "#lib/tr.ts";
   import { ui } from "#lib/ui.svelte.ts";
   import { update } from "#lib/update.svelte.ts";
+  import { noBrowserMenu } from "#lib/pagekeys.ts";
 
   onMount(() => {
+    noBrowserMenu();
     calm();
     const oops = (e: ErrorEvent | PromiseRejectionEvent) => {
       const what = "reason" in e ? e.reason : (e.error ?? e.message);

@@ -80,6 +80,7 @@ impl Shell for AppState {
             .always_on_top(true)
             .visible(false)
             .focused(false)
+            .browser_accelerator_keys(cfg!(debug_assertions))
             .additional_browser_args(viewer::BROWSER_ARGS);
         if let Some(d) = viewer::web_folder() {
             b = b.data_directory(d);

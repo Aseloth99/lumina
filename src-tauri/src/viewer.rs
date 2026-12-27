@@ -228,6 +228,8 @@ pub fn create(state: &Arc<AppState>, paths: Vec<PathBuf>) -> tauri::Result<Arc<V
         let mut ui = tauri::webview::WebviewBuilder::new(format!("ui-{n}"), tauri::WebviewUrl::App("index.html".into()))
             .transparent(true)
             .auto_resize()
+            // F5, Ctrl+R and the like would load the page again and forget what is being edited
+            .browser_accelerator_keys(cfg!(debug_assertions))
             .additional_browser_args(BROWSER_ARGS);
         if let Some(d) = web_folder() {
             ui = ui.data_directory(d);
@@ -250,14 +252,6 @@ pub fn create(state: &Arc<AppState>, paths: Vec<PathBuf>) -> tauri::Result<Arc<V
     ui.on_webview_event(move |e| {
         if let (Some(v), tauri::WebviewEvent::DragDrop(d)) = (me.upgrade(), e) {
             v.dropped(d);
-        }
-    });
-    // F5, Ctrl+R and the like would load the page again and forget what is being edited
-    _ = ui.with_webview(|wv| unsafe {
-        use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;
-        use windows_core::Interface;
-        if let Ok(s) = wv.controller().CoreWebView2().and_then(|c| c.Settings()).and_then(|s| s.cast::<ICoreWebView2Settings3>()) {
-            _ = s.SetAreBrowserAcceleratorKeysEnabled(cfg!(debug_assertions));
         }
     });
     _ = ui.set_focus();

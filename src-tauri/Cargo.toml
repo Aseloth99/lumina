@@ -30,11 +30,11 @@ chrono.workspace = true
 tauri = { version = "2", features = ["tray-icon", "image-png", "unstable"] }
 url = "2"
 ring = "0.17.14"
-webview2-com = "0.39"
 # libmpv travels compressed inside the exe
 zstd = { version = "0.13", default-features = false }
 # (the directions of a resized edge, which tauri itself does not hand on)
 tauri-runtime = "2"
+# (`#[implement]` in fileops.rs asks for it by this name)
 windows-core = "0.62.2"
 windows-future = "0.3.2"
 
