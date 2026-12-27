@@ -521,6 +521,22 @@ impl Viewer {
         self.stop_film();
     }
 
+    /// The process ends while this window is still open: off the screen, and what draws in it ends as it does with a window
+    /// that was closed. (Else the next start opens its window over the remains of this one.)
+    pub fn end(self: &Arc<Self>) {
+        self.leave();
+        self.end_stage();
+    }
+
+    fn end_stage(self: &Arc<Self>) {
+        let me = self.clone();
+        // the player needs a moment to end; the stage goes after it
+        std::thread::spawn(move || {
+            me.film_over();
+            me.stage.send(Cmd::Quit);
+        });
+    }
+
     fn keep_window_place(&self) {
         let max = system::maximized(self.hwnd);
         if self.whole.load(SeqCst) || system::minimized(self.hwnd) {
@@ -546,12 +562,7 @@ impl Viewer {
         self.speak.notify_all();
         self.scan.fetch_add(1, SeqCst);
         lock(&self.session).watch = None;
-        let me = self.clone();
-        // the player needs a moment to end; the stage goes after it
-        std::thread::spawn(move || {
-            me.film_over();
-            me.stage.send(Cmd::Quit);
-        });
+        self.end_stage();
         self.state.kick();
         crate::update::window_closed(&self.state);
     }

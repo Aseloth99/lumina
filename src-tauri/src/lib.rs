@@ -69,8 +69,9 @@ pub fn quit(app: &AppHandle) {
             return;
         }
         instance::leave_if(|| true);
+        // an update goes in while windows are open: nobody closes them first
         for v in s.all_viewers() {
-            v.stop_film();
+            v.end();
         }
     }
     // what the graphics card still draws is given back in order: Windows needs much longer to take it from a process that ended
