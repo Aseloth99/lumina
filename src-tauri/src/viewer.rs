@@ -213,6 +213,7 @@ pub fn create(state: &Arc<AppState>, paths: Vec<PathBuf>) -> tauri::Result<Arc<V
     std::thread::Builder::new().name(format!("voice-{n}")).spawn(move || me.voice()).map_err(tauri::Error::Io)?;
     // the picture first; the page takes a moment
     v.open(paths, false);
+    system::keep_wiped(hwnd);
     _ = window.show();
     _ = window.set_focus();
     let me = Arc::downgrade(&v);
@@ -652,9 +653,19 @@ impl Viewer {
     }
 
     /// The page listens now.
-    pub fn page_ready(&self) {
+    pub fn page_ready(self: &Arc<Self>) {
         self.page.store(true, SeqCst);
         self.bump();
+        // whatever was drawn under the window while everything started, also by those who come a little later
+        let me = Arc::downgrade(self);
+        std::thread::spawn(move || {
+            for wait in [0, 700, 2000, 5000] {
+                std::thread::sleep(Duration::from_millis(wait));
+                // (a closed window's number may belong to another one by now)
+                let Some(v) = me.upgrade().filter(|v| v.state.all_viewers().iter().any(|o| o.n == v.n)) else { return };
+                system::wipe(v.hwnd);
+            }
+        });
     }
 
     /// Tells the page what is new, all of it together and never faster than a screen draws.

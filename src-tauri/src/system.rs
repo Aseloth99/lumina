@@ -214,6 +214,48 @@ pub fn factor(h: isize) -> f64 {
     if d == 0 { 1.0 } else { d as f64 / 96.0 }
 }
 
+/// What can be seen through the window's edge is what lies behind it, and nothing else. Under everything the app shows,
+/// Windows keeps an old-fashioned drawing surface for the window. Nothing of ours is ever drawn there, but whatever gets
+/// there once (from Windows, the web engine, a program that hooks into others) stays: a white frame around the window,
+/// which even keeps its old size when the window grows. So it is wiped; black without opacity is "nothing" there.
+pub fn wipe(h: isize) {
+    use windows::Win32::Graphics::Gdi::{BLACKNESS, DCX_CACHE, GetDCEx, PatBlt, ReleaseDC};
+    let (w, Some((_, _, wide, high))) = (HWND(h as _), place(h)) else { return };
+    // SAFETY: a device context got and given back here; a window that is gone has none.
+    unsafe {
+        // (not cut out where the page lies: it is a window of its own over the whole of this one)
+        let dc = GetDCEx(Some(w), None, DCX_CACHE);
+        if !dc.is_invalid() {
+            _ = PatBlt(dc, 0, 0, wide as i32, high as i32, BLACKNESS);
+            ReleaseDC(Some(w), dc);
+        }
+    }
+}
+
+/// Wipes the window whenever it appears, changes its size, or comes to the front or leaves it. (On the window's own thread;
+/// Tauri's own "focused" does not tell when the page has the keys.)
+pub fn keep_wiped(h: isize) {
+    use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+    use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+    use windows::Win32::UI::WindowsAndMessaging::{WM_ACTIVATE, WM_NCDESTROY, WM_SHOWWINDOW, WM_SIZE};
+    const ID: usize = 0x4c75;
+    unsafe extern "system" fn proc(w: HWND, m: u32, a: WPARAM, b: LPARAM, _: usize, _: usize) -> LRESULT {
+        // SAFETY: called by Windows for the window this was put on; it goes with the window.
+        unsafe {
+            if m == WM_NCDESTROY {
+                _ = RemoveWindowSubclass(w, Some(proc), ID);
+            }
+            let r = DefSubclassProc(w, m, a, b);
+            if matches!(m, WM_ACTIVATE | WM_SHOWWINDOW | WM_SIZE) {
+                wipe(w.0 as isize);
+            }
+            r
+        }
+    }
+    // SAFETY: a function that lives as long as the program.
+    unsafe { _ = SetWindowSubclass(HWND(h as _), Some(proc), ID, 0) };
+}
+
 /// Where it is, and how big inside. None: it is gone.
 pub fn place(h: isize) -> Option<(i32, i32, u32, u32)> {
     use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetWindowRect};
