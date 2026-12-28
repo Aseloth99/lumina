@@ -33,10 +33,11 @@
   import { tr, tx } from "#lib/tr.ts";
   import { ui } from "#lib/ui.svelte.ts";
   import { update } from "#lib/update.svelte.ts";
-  import { noBrowserMenu } from "#lib/pagekeys.ts";
+  import { mouseBack, noBrowserMenu } from "#lib/pagekeys.ts";
 
   onMount(() => {
     noBrowserMenu();
+    mouseBack();
     calm();
     const oops = (e: ErrorEvent | PromiseRejectionEvent) => {
       const what = "reason" in e ? e.reason : (e.error ?? e.message);
@@ -285,7 +286,8 @@
   role="presentation"
   onmousedown={(e) => (e.target as HTMLElement).closest("button") && !(e.target as HTMLElement).closest(".dialog, .sheet") && e.preventDefault()}
   onauxclick={(e) => {
-    if (store.dialog || store.sheet || store.menu || store.gallery) return;
+    if (store.dialog || store.sheet || store.menu) return; // (mouseBack closes these)
+    if (store.gallery) return e.button === 3 ? store.toggleGallery(false) : undefined;
     if (e.button === 3) store.go(-1);
     else if (e.button === 4) store.go(1);
   }}
