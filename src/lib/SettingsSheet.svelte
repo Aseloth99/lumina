@@ -193,7 +193,7 @@
             <h3 class="card-title"><Icon name="update" size={15} />{tr("groupUpdates")}</h3>
             <div class="row">
               <div class="lbl"><b>{trf("aboutVersion", { v: update.status?.current ?? store.boot?.version ?? "" })}</b>{#if checkLine}<small class={checkLine.tone}>{checkLine.text}</small>{/if}</div>
-              <button class="btn" disabled={update.check === "checking"} onclick={() => update.checkNow()}><span class={{ spin: update.check === "checking" }}><Icon name="refresh" size={15} /></span>{tr(update.check === "checking" ? "checking" : "checkUpdates")}</button>
+              <button class="btn" disabled={update.check === "checking"} onclick={() => update.checkNow()}>{#if update.check === "checking"}<span class="spin" aria-hidden="true"></span>{:else}<Icon name="refresh" size={15} />{/if}{tr(update.check === "checking" ? "checking" : "checkUpdates")}</button>
             </div>
             <Switch checked={s.auto_update_check} label={tr("autoCheck")} onchange={(auto_update_check) => store.set({ auto_update_check })} />
             <Switch checked={s.auto_update_install} disabled={!s.auto_update_check} label={tr("autoInstall")} hint={tr("autoInstallHint")} onchange={(auto_update_install) => store.set({ auto_update_install })} />
@@ -552,18 +552,6 @@
     height: 100%;
     background: var(--accent);
     transition: width 0.2s;
-  }
-  .spin {
-    display: grid;
-    animation: turn 0.8s linear infinite;
-  }
-  .btn span {
-    display: grid;
-  }
-  @keyframes turn {
-    to {
-      transform: rotate(360deg);
-    }
   }
   .about {
     align-items: center;
