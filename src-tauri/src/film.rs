@@ -39,6 +39,8 @@ pub struct Roll {
     pub at: f64,
     pub paused: bool,
     pub ended: bool,
+    /// The film stands still because it was over, not because somebody paused it: going back in it plays on.
+    halted: bool,
     /// The first frame is on the screen.
     pub seen: bool,
     /// Open, but without a picture.
@@ -60,6 +62,8 @@ pub const SPEEDS: [f64; 9] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0];
 const STEP: f64 = 5.0;
 /// Nothing moves the film to its very last moment, or it would end at once.
 const TAIL: f64 = 0.08;
+/// "Play" this close to the end starts at the beginning: there is nothing left to see.
+const REST: f64 = 0.15;
 const KEEP_EVERY: Duration = Duration::from_secs(10);
 /// What a film is drawn into at most; the card stretches the rest.
 const MOST_EDGE: f64 = 4096.0;
@@ -68,6 +72,11 @@ const MOST_EDGE: f64 = 4096.0;
 fn fitting(film: (u32, u32), stage: (u32, u32)) -> (u32, u32) {
     let k = (stage.0 as f64 / film.0 as f64).min(stage.1 as f64 / film.1 as f64);
     ((film.0 as f64 * k) as u32, (film.1 as f64 * k) as u32)
+}
+
+/// Nothing is left of the film (`length` 0: not known yet).
+fn over(at: f64, length: f64) -> bool {
+    length > 1.0 && at > length - REST
 }
 
 /// How a film is started.
@@ -132,7 +141,7 @@ impl Viewer {
         p.set("ab-loop-b", "no");
         let entry = p.open(&s.at, s.paused, s.from, s.turned)?;
         r.now = Some(Roll {
-            entry, show: s.show, path: s.path.clone(), live: s.live, size: None, length: 0.0, at: s.from, paused: s.paused, ended: false, seen: false, sound_only: false, failed: None,
+            entry, show: s.show, path: s.path.clone(), live: s.live, size: None, length: 0.0, at: s.from, paused: s.paused, ended: false, halted: false, seen: false, sound_only: false, failed: None,
             began: Instant::now(), browsing: None, came_by_browsing: s.browsing, resumed: (s.from > 0.0).then_some(s.from), points: (None, None), kept: Instant::now(),
             tracks: Value::Null, chapters: Value::Null, surface: (0, 0),
         });
@@ -230,7 +239,7 @@ impl Viewer {
                 // the player pauses by itself at the end
                 f.paused = p;
                 if !p {
-                    f.ended = false;
+                    (f.ended, f.halted) = (false, false);
                 }
                 drop(r);
                 self.bump();
@@ -244,7 +253,7 @@ impl Viewer {
                         p.set("pause", "yes");
                     }
                 } else {
-                    f.ended = true;
+                    (f.ended, f.halted) = (true, true);
                     f.browsing = None;
                     let path = f.path.clone();
                     lock(&self.state.resume).clear(&path);
@@ -356,9 +365,16 @@ impl Viewer {
         let mut r = lock(&self.reel);
         let r = &mut *r;
         let (Some(p), Some(f)) = (&r.player, r.now.as_mut()) else { return };
+        f.browsing = None;
+        if f.ended && by > 0.0 {
+            return;
+        }
         let to = (f.at + by).clamp(0.0, (f.length - TAIL).max(0.0));
-        (f.at, f.browsing, f.ended) = (to, None, false);
+        (f.at, f.ended) = (to, false);
         p.seek(to, true);
+        if f.halted {
+            p.set("pause", "no");
+        }
     }
 
     /// Everything the controls of a film can do. False: there is no film, or the wish makes no sense.
@@ -427,8 +443,8 @@ impl Viewer {
                     "pause" => true,
                     _ => !f.paused && !f.ended,
                 };
-                if !pause && f.ended {
-                    f.ended = false;
+                if !pause && (f.ended || f.paused && over(f.at, f.length)) {
+                    (f.at, f.ended) = (0.0, false);
                     p.seek(0.0, true);
                 }
                 p.set("pause", if pause { "yes" } else { "no" });
@@ -438,10 +454,15 @@ impl Viewer {
                     self.keep_place(&film);
                 }
             }
-            "seek" | "drag" => {
+            // "drag": the bar is held and moves; "rest": it is held still; "seek": it was let go
+            "rest" if !f.paused => {} // (it runs on under the finger)
+            "seek" | "drag" | "rest" => {
                 let to = n.unwrap_or(0.0).clamp(0.0, (f.length - TAIL).max(0.0));
                 (f.at, f.ended) = (to, false);
-                p.seek(to, what == "seek");
+                p.seek(to, what != "drag");
+                if what == "seek" && f.halted {
+                    p.set("pause", "no");
+                }
             }
             "by" => {
                 drop(guard);
@@ -453,7 +474,7 @@ impl Viewer {
                 p.set("pause", "no");
             }
             "frame" => {
-                f.ended = false;
+                (f.ended, f.halted) = (false, false);
                 _ = p.command(&[if n.unwrap_or(1.0) < 0.0 { "frame-back-step" } else { "frame-step" }]);
             }
             "speed" => {
@@ -474,7 +495,13 @@ impl Viewer {
             "next_audio" | "next_sub" => _ = p.command(&["cycle", if what == "next_audio" { "audio" } else { "sub" }]),
             "sub_delay" => _ = p.command(&["add", "sub-delay", &n.unwrap_or(0.0).to_string()]),
             "add_sub" => return v.as_str().is_some_and(|t| p.command(&["sub-add", t, "select"]).is_ok()),
-            "chapter" => _ = p.set("chapter", &n.unwrap_or(0.0).to_string()),
+            "chapter" => {
+                f.ended = false;
+                p.set("chapter", &n.unwrap_or(0.0).to_string());
+                if f.halted {
+                    p.set("pause", "no");
+                }
+            }
             // the first press sets the beginning, the second the end, the third takes both away
             "ab" => {
                 let at = f.at;
@@ -580,6 +607,14 @@ fn chapters(all: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn play_at_the_very_end_means_from_the_beginning() {
+        assert!(over(43.0, 43.0) && over(42.9, 43.0) && over(43.0 - TAIL, 43.0));
+        assert!(!over(42.5, 43.0) && !over(0.0, 43.0));
+        // the length is not known yet, or the film is a blink
+        assert!(!over(5.0, 0.0) && !over(0.5, 0.6));
+    }
 
     #[test]
     fn the_tracks_of_the_player_become_menus() {

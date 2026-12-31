@@ -41,7 +41,7 @@
         bind:this={track}
         onpointerdown={(e) => (track!.setPointerCapture(e.pointerId), to(e))}
         onpointermove={(e) => moving !== null && to(e)}
-        onpointerup={() => setTimeout(() => (moving = null), 120)}
+        onlostpointercapture={() => setTimeout(() => (moving = null), 120)}
       >
         <i style:height="{now}%"></i>
       </div>

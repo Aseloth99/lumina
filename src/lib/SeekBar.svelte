@@ -8,7 +8,9 @@
 
   let { film }: { film: Film } = $props();
   let bar = $state<HTMLElement>();
+  /** Where the handle is held, and for a moment after it was let go. */
   let drag = $state<number | null>(null);
+  let held = false;
   let hover = $state<{ at: number; x: number; y: number } | null>(null);
   let shot = $state("");
   const long = $derived(Math.max(film.length, 0.001));
@@ -25,6 +27,8 @@
   let want = "";
   let busy = false;
   let rest: ReturnType<typeof setTimeout> | undefined;
+  let still: ReturnType<typeof setTimeout> | undefined;
+  let letGo: ReturnType<typeof setTimeout> | undefined;
   /** One picture at a time, always the newest wish; the exact one when the pointer rests. */
   async function peep() {
     if (busy || !want) return;
@@ -60,32 +64,49 @@
     const r = bar!.getBoundingClientRect();
     return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * film.length;
   }
-  function move(e: PointerEvent) {
-    const t = timeAt(e);
+  /** The small picture goes with the pointer, held or not. */
+  function show(e: PointerEvent, t: number) {
     const r = bar!.getBoundingClientRect();
     hover = { at: t, x: Math.min(r.right, Math.max(r.left, e.clientX)), y: r.top };
-    if (drag !== null) {
-      drag = t;
-      void store.filmDo("drag", t);
-    } else ask(t);
+    ask(t);
+  }
+  /** The film follows the handle from key frame to key frame; when the handle rests, it finds the very frame. */
+  function pull(t: number) {
+    drag = t;
+    void store.filmDo("drag", t);
+    clearTimeout(still);
+    still = setTimeout(() => void store.filmDo("rest", t), 120);
+  }
+  function move(e: PointerEvent) {
+    // let go where nobody told us
+    if (held && !(e.buttons & 1)) up(e);
+    const t = timeAt(e);
+    show(e, t);
+    if (held && t !== drag) pull(t);
   }
   function down(e: PointerEvent) {
     if (e.button) return;
     bar!.setPointerCapture(e.pointerId);
-    drag = timeAt(e);
-    void store.filmDo("drag", drag);
+    clearTimeout(letGo);
+    held = true;
+    const t = timeAt(e);
+    show(e, t);
+    pull(t);
   }
   function up(e: PointerEvent) {
-    if (drag === null) return;
-    const t = timeAt(e);
+    if (!held) return;
+    held = false;
+    clearTimeout(still);
+    // (a gesture that is taken away has no place of its own: it stays where the handle was)
+    const t = e.type === "pointerup" ? timeAt(e) : (drag ?? store.time);
     void store.filmDo("seek", t);
     store.time = t;
     // the player needs a moment: until then the handle must not jump back
     drag = t;
-    setTimeout(() => (drag = null), 180);
+    letGo = setTimeout(() => (drag = null), 180);
   }
   function out() {
-    if (drag !== null && bar?.hasPointerCapture) return;
+    if (held) return;
     hover = null;
     clearTimeout(rest);
     want = "";
@@ -116,6 +137,7 @@
   onpointerdown={down}
   onpointerup={up}
   onpointercancel={up}
+  onlostpointercapture={up}
   onpointerleave={out}
   onkeydown={key}
 >

@@ -97,6 +97,7 @@ const EV_SHUTDOWN: c_int = 1;
 const EV_START: c_int = 6;
 const EV_END: c_int = 7;
 const EV_LOADED: c_int = 8;
+const EV_RECONFIG: c_int = 17;
 const EV_RESTART: c_int = 21;
 const EV_PROPERTY: c_int = 22;
 
@@ -601,6 +602,8 @@ pub struct Peek {
     /// Nothing was asked for yet: the frame that is ready is the first one.
     fresh: bool,
     edge: (u32, u32),
+    /// The size mpv gives its frames and the quarter turns they still need. None: to be asked again.
+    shape: Option<((f64, f64), i32)>,
     last: Option<Pixels>,
 }
 // SAFETY: used by one thread at a time.
@@ -624,7 +627,7 @@ impl Peek {
             return Err(core.error(e));
         }
         let address = Address::new(w);
-        let mut peek = Peek { core, render, _address: address, size: (0, 0), length: 0.0, fresh: true, edge, last: None };
+        let mut peek = Peek { core, render, _address: address, size: (0, 0), length: 0.0, fresh: true, edge, shape: None, last: None };
         peek.core.load(&peek._address.0, "")?;
         peek.wait(Duration::from_secs(8))?;
         peek.length = peek.core.number("duration").unwrap_or(0.0);
@@ -646,6 +649,12 @@ impl Peek {
                 let e = &*(self.core.lib.wait_event)(self.core.h, 0.002);
                 match e.id {
                     EV_RESTART => there = Some(Instant::now()),
+                    EV_RECONFIG => {
+                        self.shape = None;
+                        if self.last.is_some() {
+                            self.last = self.draw()?;
+                        }
+                    }
                     EV_LOADED if self.core.get("current-tracks/video").is_none() => return Err("no picture".into()),
                     EV_END => return Err(self.core.error((*(e.data as *const RawEnd)).error)),
                     EV_SHUTDOWN => return Err("closed".into()),
@@ -670,14 +679,30 @@ impl Peek {
         self.last.clone().ok_or("no picture".into())
     }
 
-    fn draw(&mut self) -> Result<Option<Pixels>, String> {
+    fn shape(&self) -> Option<((f64, f64), i32)> {
+        let size = self.core.number("dwidth").zip(self.core.number("dheight")).filter(|s| s.0 > 0.0 && s.1 > 0.0)?;
         // mpv was told not to turn anything (see `open`)
-        let quarters = (self.core.number("current-tracks/video/demux-rotation").unwrap_or(0.0) / 90.0).round() as i32;
-        let Some(size) = self.core.number("dwidth").zip(self.core.number("dheight")).filter(|s| s.0 > 0.0 && s.1 > 0.0) else { return Ok(None) };
+        Some((size, (self.core.number("current-tracks/video/demux-rotation").unwrap_or(0.0) / 90.0).round() as i32))
+    }
+
+    fn draw(&mut self) -> Result<Option<Pixels>, String> {
+        if self.shape.is_none() {
+            // While a frame waits to be drawn the player answers no question, and both sides stand still until its patience is
+            // over (0.2 s, once for every single picture). So the frame is taken first, into nothing, and drawn again below.
+            self.render(16, 16)?;
+            self.shape = self.shape();
+        }
+        let Some((size, quarters)) = self.shape else { return Ok(None) };
         let shown = shown(size, 1.0, quarters as f64 * 90.0);
         self.size = shown;
         let (size, edge) = if quarters % 2 == 0 { (shown, self.edge) } else { ((shown.1, shown.0), (self.edge.1, self.edge.0)) };
         let (w, h) = lu_image::pixels::fitting(size.0, size.1, edge.0.min(size.0), edge.1.min(size.1));
+        let p = Pixels::new(w, h, self.render(w, h)?, true).map_err(|e| e.to_string())?;
+        Ok(Some(if quarters % 4 == 0 { p } else { p.turned(lu_image::Turn::default().then(quarters)) }))
+    }
+
+    /// The newest frame in this size, RGBA without gaps.
+    fn render(&self, w: u32, h: u32) -> Result<Vec<u8>, String> {
         // rows on 64 bytes, as the scaler likes them
         let row = (w as usize * 4).next_multiple_of(64);
         let mut raw = vec![0u8; row * h as usize + 64];
@@ -702,8 +727,7 @@ impl Peek {
         }
         let mut rgba: Vec<u8> = raw[skip..].chunks(row).take(h as usize).flat_map(|r| &r[..w as usize * 4]).copied().collect();
         rgba.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p[3] = 255);
-        let p = Pixels::new(w, h, rgba, true).map_err(|e| e.to_string())?;
-        Ok(Some(if quarters % 4 == 0 { p } else { p.turned(lu_image::Turn::default().then(quarters)) }))
+        Ok(rgba)
     }
 }
 

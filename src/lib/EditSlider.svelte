@@ -53,7 +53,7 @@
 <div class={["es", { disabled, set: value !== 0, moving }]} role="presentation" ondblclick={zeroIt}>
   <span class="l">{label}</span>
   <b class="num">{text(value)}</b>
-  <div class="t" bind:this={track} role="slider" tabindex={disabled ? -1 : 0} aria-label={label} aria-valuemin={min} aria-valuemax={max} aria-valuenow={value} aria-valuetext={text(value)} onpointerdown={down} onpointermove={(e) => moving && to(e)} onpointerup={() => (moving = false)} onpointercancel={() => (moving = false)} onkeydown={key}>
+  <div class="t" bind:this={track} role="slider" tabindex={disabled ? -1 : 0} aria-label={label} aria-valuemin={min} aria-valuemax={max} aria-valuenow={value} aria-valuetext={text(value)} onpointerdown={down} onpointermove={(e) => moving && to(e)} onpointerup={() => (moving = false)} onpointercancel={() => (moving = false)} onlostpointercapture={() => (moving = false)} onkeydown={key}>
     <span class="g"></span><span class="f"><i style:left="{Math.min(share, zero) * 100}%" style:width="{Math.abs(share - zero) * 100}%"></i>{#if zero > 0.01}<em style:left="{zero * 100}%"></em>{/if}</span>
     <span class="k" style:left="{share * 100}%"></span>
   </div>

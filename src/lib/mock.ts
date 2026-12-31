@@ -309,7 +309,7 @@ export function createMock(search: string): Backend {
       if (a.what === "toggle") film = { ...film, paused: !film.paused };
       else if (a.what === "play") film = { ...film, paused: false };
       else if (a.what === "pause") film = { ...film, paused: true };
-      else if (a.what === "seek" || a.what === "to") film = { ...film, at: Number(v) };
+      else if (["seek", "drag", "rest"].includes(String(a.what))) film = { ...film, at: Number(v) };
       else if (a.what === "speed") film = { ...film, speed: Number(v) };
       else if (a.what === "volume") film = { ...film, volume: Number(v), muted: false };
       else if (a.what === "mute") film = { ...film, muted: !film.muted };

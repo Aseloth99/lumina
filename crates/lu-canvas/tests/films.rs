@@ -81,3 +81,27 @@ fn a_single_frame_stands_as_the_film_does() {
         }
     }
 }
+
+#[test]
+fn a_single_frame_does_not_wait_for_the_players_patience() {
+    if !there() {
+        return;
+    }
+    // (the quickest of several: a busy computer may slow down any one of them; the wait was 0.2 s for every single one)
+    let quickest = |f: &mut dyn FnMut()| {
+        let one = |f: &mut dyn FnMut()| {
+            let t = std::time::Instant::now();
+            f();
+            t.elapsed()
+        };
+        (0..6).map(|_| one(f)).min().unwrap()
+    };
+    let open = quickest(&mut || _ = Peek::open(&film("plain.mp4"), (400, 280)).unwrap());
+    let mut k = Peek::open(&film("plain.mp4"), (400, 280)).unwrap();
+    let mut at = 0.0;
+    let frame = quickest(&mut || {
+        at += 0.1;
+        k.frame(at, true).unwrap();
+    });
+    assert!(open < Duration::from_millis(150) && frame < Duration::from_millis(100), "{open:?} {frame:?}");
+}
