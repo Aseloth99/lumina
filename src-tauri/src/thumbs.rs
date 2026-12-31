@@ -212,11 +212,11 @@ fn away(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|m| m.file_attributes() & OFFLINE != 0)
 }
 
-/// The big picture goes first.
+/// The big picture goes first, and so do the other programs, also while this one is moved ahead (`app_shell::quick`).
 fn quietly() {
-    use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
+    use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST};
     // SAFETY: this thread's own priority.
-    unsafe { _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+    unsafe { _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST) };
 }
 
 fn kind(b: &[u8]) -> &'static str {

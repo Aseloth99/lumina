@@ -1,6 +1,6 @@
 {
   "name": "lumina",
-  "version": "2.1.5",
+  "version": "2.1.6",
   "description": "Photo and video viewer",
   "type": "module",
   "private": true,

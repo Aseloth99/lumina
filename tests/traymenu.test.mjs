@@ -117,7 +117,10 @@ test("the menu's events are the ones app-shell's tray.rs sends", () => {
 test("the menu window: transparent, frameless, off the taskbar, on top, hidden until a right click", () => {
   const rust = read("src-tauri/src/shellhost.rs");
   const made = rust.slice(rust.indexOf("WebviewWindowBuilder::new"), rust.indexOf("b.build()"));
-  for (const k of ["decorations(false)", "transparent(true)", "shadow(false)", "resizable(false)", "skip_taskbar(true)", "always_on_top(true)", "visible(false)", "focused(false)"]) assert.ok(made.includes(`.${k}`), k);
+  for (const k of ["decorations(false)", "transparent(true)", "shadow(false)", "resizable(false)", "always_on_top(true)", "visible(false)", "focused(false)"]) assert.ok(made.includes(`.${k}`), k);
+  // off the taskbar without asking it at once: a hung taskbar would hold the whole start up (app-shell taskbar.rs)
+  assert.doesNotMatch(made, /skip_taskbar/);
+  assert.match(shared("app-shell/src/tray.rs"), /taskbar::no_button\(w\);/);
   // one WebView2 environment for the app: a window with other browser arguments would fail to be created
   assert.ok(made.includes("additional_browser_args(viewer::BROWSER_ARGS)"));
   assert.ok(read("src-tauri/src/viewer.rs").includes(".additional_browser_args(BROWSER_ARGS)"));

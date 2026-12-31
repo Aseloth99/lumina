@@ -179,7 +179,7 @@ pub fn fill_monitor(h: isize) -> Option<Before> {
             // a maximised window is kept to the part of the screen that the taskbar leaves
             SetWindowLongPtrW(w, GWL_STYLE, GetWindowLongPtrW(w, GWL_STYLE) & !(WS_MAXIMIZE.0 as isize));
         }
-        mark_full(w, true);
+        app_shell::taskbar::full_screen(h, true);
         SetWindowPos(w, None, m.left, m.top, m.right - m.left, m.bottom - m.top, SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED).ok()?;
     }
     Some(b)
@@ -189,7 +189,7 @@ pub fn back_from_full(h: isize, b: &Before) {
     use windows::Win32::UI::WindowsAndMessaging::*;
     let w = HWND(h as _);
     unsafe {
-        mark_full(w, false);
+        app_shell::taskbar::full_screen(h, false);
         if b.maximized {
             _ = SetWindowPlacement(w, &b.placement);
         } else {
@@ -198,16 +198,6 @@ pub fn back_from_full(h: isize, b: &Before) {
     }
 }
 
-/// The taskbar goes out of the way.
-fn mark_full(w: HWND, on: bool) {
-    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
-    use windows::Win32::UI::Shell::{ITaskbarList2, TaskbarList};
-    unsafe {
-        if let Ok(t) = CoCreateInstance::<_, ITaskbarList2>(&TaskbarList, None, CLSCTX_INPROC_SERVER) {
-            _ = t.HrInit().and_then(|_| t.MarkFullscreenWindow(w, on));
-        }
-    }
-}
 
 pub fn factor(h: isize) -> f64 {
     let d = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(HWND(h as _)) };

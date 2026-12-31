@@ -326,6 +326,7 @@ pub fn window_visible(app: &AppHandle) -> bool {
 
 /// Brings the window used last to the front; without one, a new one opens.
 pub fn show_window(app: &AppHandle) {
+    app_shell::quick::for_a_moment(app);
     let Some(s) = state_of(app) else { return };
     match s.front() {
         Some(v) => v.come(),

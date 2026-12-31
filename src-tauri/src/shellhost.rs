@@ -76,7 +76,7 @@ impl Shell for AppState {
             .transparent(true)
             .shadow(false)
             .resizable(false)
-            .skip_taskbar(true)
+            // (`tray` sees to it that it gets no button on the taskbar: said here, a click would wait for the taskbar)
             .always_on_top(true)
             .visible(false)
             .focused(false)
