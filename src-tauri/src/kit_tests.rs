@@ -52,3 +52,14 @@ fn only_the_process_that_stays_counts_as_a_start() {
     let at = |t: &str| run.find(t).unwrap_or_else(|| panic!("{t}"));
     assert!(at("if instance::hand_over(") < at("updater::startup_guard_showing("));
 }
+
+/// A `version.dll` or `dxgi.dll` lying beside the exe (Downloads) is not taken for Windows' own.
+#[test]
+fn libraries_come_from_windows_only() {
+    let main = include_str!("main.rs");
+    let first = main[main.find("fn main() {").expect("main()")..].lines().skip(1).map(str::trim).find(|l| !l.starts_with("//"));
+    assert_eq!(first, Some("app_kit::libraries::from_windows_only();"));
+    for arg in ["/DEPENDENTLOADFLAG:0x800", "/DELAYLOAD:d3d11.dll", "/DELAYLOAD:d2d1.dll", "delayimp.lib"] {
+        assert!(include_str!("../build.rs").contains(&format!("cargo:rustc-link-arg-bins={arg}")), "{arg}");
+    }
+}

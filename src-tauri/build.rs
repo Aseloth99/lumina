@@ -8,5 +8,11 @@ fn main() {
         _ = std::fs::create_dir_all("resources");
         std::fs::write(packed, []).expect("resources/libmpv.zst");
     }
+    // (Windows' libraries from its own folder, never from beside the exe: the other half is app_kit::libraries)
+    println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+    // (these two ask for dxgi.dll themselves, and the flag is not theirs: loaded when first used, after main has settled it)
+    println!("cargo:rustc-link-arg-bins=/DELAYLOAD:d3d11.dll");
+    println!("cargo:rustc-link-arg-bins=/DELAYLOAD:d2d1.dll");
+    println!("cargo:rustc-link-arg-bins=delayimp.lib");
     tauri_build::build()
 }
