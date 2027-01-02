@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use app_shell::redraw::Page;
 use lu_canvas::stage::{Event, Rect, Show, Shown};
 use lu_canvas::{Cmd, Stage};
 use lu_core::kinds;
@@ -430,6 +431,12 @@ impl Viewer {
                 _ = wv.controller().SetIsVisible(on);
             });
         }
+    }
+
+    /// Its page, for `app_shell::redraw`.
+    pub fn pages(&self) -> Vec<Page> {
+        let window = self.hwnd;
+        self.window.webviews().into_iter().map(|w| Page { window, with: Box::new(move |ask| _ = w.with_webview(ask)) }).collect()
     }
 
     fn window_event(self: &Arc<Self>, e: &WindowEvent) {

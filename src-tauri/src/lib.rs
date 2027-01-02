@@ -274,6 +274,9 @@ pub fn run() {
             let settings = lock(&settings).take().ok_or("no settings")?;
             let state = Arc::new(AppState::new(app.handle().clone(), settings, up));
             app_shell::manage(app.handle(), &state);
+            // (its windows are not of the kind that `app_shell` finds by itself)
+            let s = state.clone();
+            app_shell::redraw::pages(move || s.all_viewers().iter().flat_map(|v| v.pages()).collect());
             let letter = lock(&first).take().unwrap_or_default();
             viewer::create(&state, letter.paths.iter().map(|p| instance::long(p)).collect())?;
             let st = state.clone();
